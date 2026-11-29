@@ -7,6 +7,12 @@
     python train_model_dl.py                            # 未校準模型
     python train_model_dl.py --calibrated               # 校準模型（自動優先使用真實資料）
     python train_model_dl.py --calibrated --real-only   # 校準模型（強制僅用真實資料）
+
+椅背缺值處理（11/29）：椅背是網布，正式使用時 3 顆椅背感測器 82～93% 的時間讀值為 0。
+訓練資料因此另外複製一份並把椅背設為 0 一起訓練，讓模型在椅背有讀值或為 0 時都能判斷
+（eval_backrest.py 實驗：椅背為 0 時未校準 80.7%→93.0%、校準 84.1%→89.0%）。
+切分改為時間切分（各類別依時間排序，前 80% 訓練、後 20% 測試），測試集不做複製，
+避免相鄰幾秒幾乎相同的資料同時出現在訓練與測試兩邊。
 """
 
 import os
@@ -102,6 +108,7 @@ def load_data():
         back = r.back_pressure_data or {}
         rows.append({
             'posture':      r.posture,
+            'timestamp':    r.timestamp,
             'left_back':    seat.get('left_back',    0),
             'left_mid':     seat.get('left_mid',     0),
             'left_front':   seat.get('left_front',   0),
@@ -121,9 +128,10 @@ def load_data():
     return df
 
 
-def preprocess(df):
-    print('[2/4] 特徵工程與標準化準備...')
-    df = df.dropna()
+def preprocess(df, quiet=False):
+    if not quiet:
+        print('[2/4] 特徵工程與標準化準備...')
+    df = df.dropna().copy()
     seat_total = (df['left_back'] + df['left_mid'] + df['left_front'] +
                   df['center_back'] + df['center_front'] +
                   df['right_back'] + df['right_mid'] + df['right_front'])
@@ -153,8 +161,9 @@ def preprocess(df):
     df['spine_lower_ratio']       = df['spine_lower'] / spine_total_safe
     df['spine_upper_lower_delta'] = df['spine_upper'] - df['spine_lower']
 
-    print(f'   特徵數量：{len(FEATURES)} 個，樣本數：{len(df)} 筆')
-    print(f'   模式：{"校準（delta）" if CALIBRATED_MODE else "未校準（絕對值）"}')
+    if not quiet:
+        print(f'   特徵數量：{len(FEATURES)} 個，樣本數：{len(df)} 筆')
+        print(f'   模式：{"校準（delta）" if CALIBRATED_MODE else "未校準（絕對值）"}')
     return df
 
 
@@ -190,23 +199,42 @@ def build_model(input_dim, num_classes):
     return model
 
 
+SPINE = ['spine_upper', 'spine_mid', 'spine_lower']
+
+
+def time_split(df):
+    """各類別依時間排序，前 80% 訓練、後 20% 測試（與 compare_esp32_rule.py --strict、eval_backrest.py 相同）。"""
+    df = df.sort_values('timestamp')
+    test_idx = []
+    for _, g in df.groupby('posture'):
+        test_idx += list(g.index[int(len(g) * 0.8):])
+    return df.drop(index=test_idx), df.loc[test_idx]
+
+
+def with_back_zero(df):
+    """複製一份並把椅背設為 0，重算椅背衍生特徵。"""
+    d = df.copy()
+    d[SPINE] = 0
+    return preprocess(d, quiet=True)
+
+
 def train(df):
     print('[3/4] 訓練深度學習模型（MLP）...')
+    tf.random.set_seed(42); np.random.seed(42); keras.utils.set_random_seed(42)
 
-    X = df[FEATURES].values.astype(np.float32)
-    y = df['posture'].values
+    train_df, test_df = time_split(df)
+    aug = pd.concat([train_df, with_back_zero(train_df)], ignore_index=True)
+    aug = aug.sample(frac=1, random_state=42)
+    print(f'   時間切分：訓練 {len(train_df)} 筆（加上椅背為 0 的複製共 {len(aug)} 筆），測試 {len(test_df)} 筆')
 
-    le = LabelEncoder()
-    y_encoded = le.fit_transform(y)
+    le = LabelEncoder().fit(aug['posture'].values)
     num_classes = len(le.classes_)
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y_encoded, test_size=0.2, random_state=42, stratify=y_encoded
-    )
-
-    scaler = StandardScaler()
-    X_train_norm = scaler.fit_transform(X_train)
-    X_test_norm  = scaler.transform(X_test)
+    scaler = StandardScaler().fit(aug[FEATURES].values.astype(np.float32))
+    X_train_norm = scaler.transform(aug[FEATURES].values.astype(np.float32))
+    y_train = le.transform(aug['posture'].values)
+    X_test_norm = scaler.transform(test_df[FEATURES].values.astype(np.float32))
+    y_test = le.transform(test_df['posture'].values)
+    X_test0_norm = scaler.transform(with_back_zero(test_df)[FEATURES].values.astype(np.float32))
 
     model = build_model(len(FEATURES), num_classes)
     model.summary()
@@ -220,7 +248,6 @@ def train(df):
         ),
     ]
 
-    print(f'\n   訓練集：{len(X_train)} 筆，測試集：{len(X_test)} 筆')
     model.fit(
         X_train_norm, y_train,
         validation_split=0.2,
@@ -230,15 +257,15 @@ def train(df):
         verbose=1,
     )
 
-    y_pred = np.argmax(model.predict(X_test_norm, verbose=0), axis=1)
-    acc = accuracy_score(y_test, y_pred)
-    print(f'\n   測試準確率：{acc:.4f} ({acc * 100:.2f}%)')
-
-    print('\n   各類別準確率：')
-    report = classification_report(y_test, y_pred, target_names=le.classes_, zero_division=0)
-    for line in report.split('\n'):
-        if line.strip():
-            print(f'   {line}')
+    for name, X in (('測試集（原樣）', X_test_norm), ('測試集（椅背改成 0，模擬正式使用）', X_test0_norm)):
+        y_pred = np.argmax(model.predict(X, verbose=0), axis=1)
+        acc = accuracy_score(y_test, y_pred)
+        print(f'\n   {name} 準確率：{acc * 100:.1f}%')
+        report = classification_report(y_test, y_pred, labels=range(num_classes),
+                                       target_names=le.classes_, zero_division=0)
+        for line in report.split('\n'):
+            if line.strip():
+                print(f'   {line}')
 
     return model, le, scaler
 
