@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../state/chair_sync_controller.dart';
 import '../services/api_service.dart';
 import '../state/wellness_controller.dart';
@@ -29,9 +30,15 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
+  static const _autoCheckoutPromptCooldown = Duration(minutes: 30);
+  static const _autoCheckoutPromptTimestampKey =
+      'last_auto_checkout_prompt_at';
+
   bool _isLoading = false;
   bool _isCalibrating = false;
-  final Set<String> _promptedAutoCheckoutIds = {};
+  bool _isPromptingAutoCheckout = false;
+  DateTime? _lastAutoCheckoutPromptAt;
+  late final Future<void> _autoCheckoutPromptCooldownLoaded;
   late final VoidCallback _controllerListener;
   Timer? _pageTimer;
   final ScrollController _scrollController = ScrollController();
@@ -64,6 +71,7 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void initState() {
     super.initState();
+    _autoCheckoutPromptCooldownLoaded = _loadAutoCheckoutPromptCooldown();
     _controllerListener = () {
       if (mounted) _syncFromController();
     };
@@ -74,6 +82,16 @@ class _DashboardPageState extends State<DashboardPage> {
     });
     _syncFromController();
     _enterPage();
+  }
+
+  Future<void> _loadAutoCheckoutPromptCooldown() async {
+    final prefs = await SharedPreferences.getInstance();
+    final timestamp = prefs.getInt(_autoCheckoutPromptTimestampKey);
+    if (timestamp != null) {
+      _lastAutoCheckoutPromptAt = DateTime.fromMillisecondsSinceEpoch(
+        timestamp,
+      );
+    }
   }
 
   @override
@@ -170,51 +188,72 @@ class _DashboardPageState extends State<DashboardPage> {
         if (item['kind']?.toString() != 'auto_checkout') continue;
         final id = item['id']?.toString();
         if (id == null || id.isEmpty) continue;
-        if (_promptedAutoCheckoutIds.add(id)) {
-          _promptRecheckIn();
-          break;
-        }
+        unawaited(_promptRecheckIn());
+        break;
       }
     });
   }
 
   Future<void> _promptRecheckIn() async {
-    if (!mounted) return;
-    final shouldCheckin = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('椅子已自動離座'),
-        content: const Text('椅子已自動離座，要重新入座嗎？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('稍後'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('重新入座'),
-          ),
-        ],
-      ),
-    );
-    if (shouldCheckin != true || !mounted) return;
-    final chairId = await ApiService.getSavedChairId();
-    if (chairId == null || chairId.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('請先重新登入並選擇椅子。')));
+    if (!mounted || _isPromptingAutoCheckout) return;
+    _isPromptingAutoCheckout = true;
+    try {
+      await _autoCheckoutPromptCooldownLoaded;
+      if (!mounted) return;
+
+      final now = DateTime.now();
+      final lastPromptAt = _lastAutoCheckoutPromptAt;
+      if (lastPromptAt != null &&
+          now.difference(lastPromptAt) < _autoCheckoutPromptCooldown) {
+        return;
       }
-      return;
-    }
-    final result = await ApiService.chairCheckin(deviceId: chairId);
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(result.success ? '已重新入座' : result.message)),
-    );
-    if (result.success) {
-      widget.controller.startSession();
-      await widget.controller.refreshFromServer();
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(
+        _autoCheckoutPromptTimestampKey,
+        now.millisecondsSinceEpoch,
+      );
+      if (!mounted) return;
+      _lastAutoCheckoutPromptAt = now;
+
+      final shouldCheckin = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('椅子已自動離座'),
+          content: const Text('椅子已自動離座，要重新入座嗎？'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('稍後'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('重新入座'),
+            ),
+          ],
+        ),
+      );
+      if (shouldCheckin != true || !mounted) return;
+      final chairId = await ApiService.getSavedChairId();
+      if (chairId == null || chairId.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('請先重新登入並選擇椅子。')));
+        }
+        return;
+      }
+      final result = await ApiService.chairCheckin(deviceId: chairId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result.success ? '已重新入座' : result.message)),
+      );
+      if (result.success) {
+        widget.controller.startSession();
+        await widget.controller.refreshFromServer();
+      }
+    } finally {
+      _isPromptingAutoCheckout = false;
     }
   }
 
