@@ -42,7 +42,7 @@ from api.chairs import (
     STATUS_TOPIC_PATTERN, active_session, auto_checkout, chair_for_device, device_id_from_online_topic,
     device_id_from_status_topic, device_id_from_topic, event_time, handle_online, session_at, update_battery,
 )
-from api.views import predict_posture, _check_sedentary
+from api.views import choose_posture, predict_posture, _check_sedentary
 from api.physio_agent import POSTURE_DISPLAY
 from api.sensor_adapter import (
     DEVICE_LABEL_MAP, device_occupied, device_posture, device_sedentary, parse_esp32_payload, total_pressure,
@@ -199,6 +199,8 @@ def _handle_pressure(device_id: str, payload: dict):
         baseline_seat=baseline_seat,
         baseline_back=baseline_back,
     )
+    # 規則層沒判出來、椅背又是 0 時，改用椅子韌體的判斷（實測較準，見 choose_posture）
+    predicted, confidence = choose_posture(seat_data, back_data, predicted, confidence, device_posture(payload))
     predicted = predicted or payload.get('posture', 'normal')
     # 久坐：韌體 2.0 用椅子自己的計時（sitting.alert，上限 sitting.limit_min，正式 30 分鐘），與椅子震動一致；
     # 舊韌體沒有 sitting 欄位，沿用後端以坐姿紀錄推算（settings.SEDENTARY_MINUTES）

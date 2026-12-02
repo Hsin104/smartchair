@@ -161,3 +161,33 @@ class ActionCheckTests(SimpleTestCase):
         out, step = pa._check_actions(pa.REFUSAL_SENTENCE, self.STEPS)
         self.assertEqual(out, pa.REFUSAL_SENTENCE)
         self.assertIsNone(step)
+
+
+class ChoosePostureTests(SimpleTestCase):
+    """寫入坐姿的組合規則：規則層 → 椅背有讀值用模型 → 椅背為 0 用椅子韌體判斷。"""
+
+    BALANCED = {k: 10 for k in ('left_back', 'left_mid', 'left_front', 'center_back',
+                                'center_front', 'right_back', 'right_mid', 'right_front')}
+    NO_BACK = {'spine_upper': 0, 'spine_mid': 0, 'spine_lower': 0}
+
+    def choose(self, *args, **kwargs):
+        from api.views import choose_posture
+        return choose_posture(*args, **kwargs)
+
+    def test_without_device_posture_keeps_model(self):
+        self.assertEqual(self.choose(self.BALANCED, self.NO_BACK, 'recline', 0.8, None), ('recline', 0.8))
+
+    def test_rule_layer_result_is_kept(self):
+        seat = dict(self.BALANCED, left_back=60, left_mid=60, left_front=60)   # 左側壓力占 >68%
+        self.assertEqual(self.choose(seat, self.NO_BACK, 'left', None, 'normal'), ('left', None))
+
+    def test_backrest_pressed_uses_model(self):
+        back = {'spine_upper': 0, 'spine_mid': 30, 'spine_lower': 50}
+        self.assertEqual(self.choose(self.BALANCED, back, 'recline', 0.9, 'normal'), ('recline', 0.9))
+
+    def test_backrest_zero_uses_device(self):
+        self.assertEqual(self.choose(self.BALANCED, self.NO_BACK, 'recline', 0.7, 'normal'), ('normal', None))
+        self.assertEqual(self.choose(self.BALANCED, {}, 'normal', 0.6, 'forward'), ('forward', None))
+
+    def test_non_seated_device_label_is_ignored(self):
+        self.assertEqual(self.choose(self.BALANCED, self.NO_BACK, 'normal', 0.6, 'empty'), ('normal', 0.6))

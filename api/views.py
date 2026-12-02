@@ -296,6 +296,31 @@ def predict_posture(seat_pressure_data, back_pressure_data=None,
         print(f'[模型] 推論失敗，退回規則/預設值：{e}')
         return None, None
 
+
+_SEATED_POSTURES = ('normal', 'left', 'right', 'forward', 'recline')
+
+
+def choose_posture(seat_pressure_data, back_pressure_data, model_posture, confidence, device_posture=None):
+    """
+    決定寫入坐姿紀錄的坐姿：規則層 → 椅背有讀值時用模型 → 椅背為 0 時改用椅子韌體的判斷。
+
+    依據 11/29 人工標註實測（cyx，358 筆，已校正）：
+        規則層判出的 192 筆正確率 95%；椅背有壓力時模型的後仰 100% 正確；
+        椅背為 0 時模型常把正常判成後仰、前傾判成正常，椅子韌體的正常坐姿則 97% 正確。
+        規則層＋模型 82.1% → 本函式的組合 90.2%（同一批資料挑選，仍待另一位受測者驗證）。
+
+    model_posture／confidence 為 predict_posture() 的結果；device_posture 為椅子韌體判斷（後端代碼），
+    舊韌體或測試工具（POST /api/posture）沒有椅子判斷時傳 None，行為與原本相同。
+    回傳 (posture, confidence)；改用椅子判斷時 confidence 為 None（不是模型機率）。
+    """
+    if device_posture not in _SEATED_POSTURES:
+        return model_posture, confidence
+    if _rule_based_posture(seat_pressure_data, back_pressure_data):
+        return model_posture, confidence           # 規則層已判定（predict_posture 回傳的就是規則結果）
+    if sum((back_pressure_data or {}).values()) > 0:
+        return model_posture, confidence           # 椅背有讀值：模型可靠
+    return device_posture, None
+
 # ── 端點 ──────────────────────────────────────────────────────────────────────
 
 @api_view(['POST'])
