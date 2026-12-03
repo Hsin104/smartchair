@@ -39,6 +39,13 @@ SOURCE_RE = re.compile(r'來源：([\w\-]+\.txt)')
 NUMBER_RE = re.compile(r'\d+(?:\.\d+)?')
 # 條列編號（行首的「1.」「2、」「(3)」）不算回覆內容裡的數字
 LIST_NUMBER_RE = re.compile(r'^\s*[\(（]?\d+[\.\)、）]', re.MULTILINE)
+# 回覆最後由程式附加的「📚 參考資料：機構名稱」（physio_agent._present_sources），年份與文獻編號不是
+# 模型寫的內容，計分前先移除，避免被當成無出處的數字
+REFERENCES_LINE_RE = re.compile(r'^\s*📚\s*參考資料[：:].*$', re.MULTILINE)
+
+
+def _advice(run):
+    return REFERENCES_LINE_RE.sub('', run.get('advice') or '')
 # 拒答判定：規則要求的固定句是「根據目前知識庫，我無法回答此問題，…」，但模型常會改幾個字
 # （例如「根據目前的知識庫，我無法回答有關保健食品的問題」），以「知識庫…無法回答」判定
 REFUSAL_RE = re.compile(r'知識庫[^。\n]{0,12}無法回答')
@@ -113,7 +120,7 @@ def unsupported_numbers(advice, context):
 
 
 def judge(q, run, refusal_sentence):
-    advice = run.get('advice') or ''
+    advice = _advice(run)
     steps = run.get('steps') or []
     searched = any(s.get('action') == 'search_knowledge_base' for s in steps)
     retrieved = sorted({src for s in steps if s.get('action') == 'search_knowledge_base'
@@ -207,7 +214,7 @@ def _ask_json(client, model, system, user):
 
 def llm_judge(client, model, q, run):
     """回傳回覆中在查到的內容裡找不到依據的動作清單；拒答或未完成的回覆不複核（回傳 None）。"""
-    advice = run.get('advice') or ''
+    advice = _advice(run)
     if run.get('status') != 'done' or REFUSAL_RE.search(advice):
         return None
     context = '\n\n'.join(str(s.get('observation', '')) for s in run.get('steps') or []

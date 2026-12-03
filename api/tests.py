@@ -191,3 +191,39 @@ class ChoosePostureTests(SimpleTestCase):
 
     def test_non_seated_device_label_is_ignored(self):
         self.assertEqual(self.choose(self.BALANCED, self.NO_BACK, 'normal', 0.6, 'empty'), ('normal', 0.6))
+
+
+class PresentSourcesTests(SimpleTestCase):
+    """出處核對後，回覆中的檔名改成文末一行「📚 參考資料：機構名稱」。"""
+
+    REPLY = (
+        '⚠️ 問題分析\n過度後仰會增加腰椎壓力（根據 recline.txt 文獻）。\n\n'
+        '✅ 立即改善\n'
+        '1. 坐直，啟動核心：輕輕收緊腹部（約 30% 力道）（出處：recline.txt）\n'
+        '2. 調整腰靠高度（出處：chair_adjustment.txt）' + pa.ACTION_WARNING + '\n\n'
+        '💪 長期預防\n- 每天訓練核心穩定肌群（出處：recline.txt）\n\n'
+        '⏰ 提醒\n記得定時起身活動。'
+    )
+
+    def test_filenames_removed_and_references_appended(self):
+        out = pa._present_sources(self.REPLY)
+        self.assertNotIn('.txt', out)
+        self.assertNotIn('出處：', out)
+        self.assertIn('1. 坐直，啟動核心：輕輕收緊腹部（約 30% 力道）\n', out)
+        self.assertIn('過度後仰會增加腰椎壓力。', out)
+        self.assertIn(pa.ACTION_WARNING, out)                     # 核對警告保留
+        last = out.rstrip().split('\n')[-1]
+        self.assertEqual(last, pa.REFERENCES_PREFIX + 'OSHA、CCOHS、Sensors（Odesola 2024）')
+
+    def test_web_source_lists_url(self):
+        out = pa._present_sources('✅ 立即改善\n1. 起身走動（出處：https://www.who.int/x）')
+        self.assertTrue(out.endswith(pa.REFERENCES_PREFIX + 'https://www.who.int/x'))
+
+    def test_refusal_untouched(self):
+        refusal = '根據目前知識庫，我無法回答此問題，建議諮詢醫師。'
+        self.assertEqual(pa._present_sources(refusal), refusal)
+
+    def test_unknown_file_has_no_reference_line(self):
+        out = pa._present_sources('✅ 立即改善\n1. 伸展（出處：not_exist.txt）')
+        self.assertNotIn(pa.REFERENCES_PREFIX, out)
+        self.assertNotIn('.txt', out)

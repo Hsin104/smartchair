@@ -454,6 +454,57 @@ def _check_actions(response: str, steps: list) -> tuple[str, dict | None]:
     return response, step
 
 
+# ── 出處顯示（核對之後才轉換，不影響核對與 AgentLog）──────────────────────────────
+# 模型每個動作照樣標「（出處：檔名.txt）」供 _check_actions 核對；顯示給使用者時改成文末一行
+# 「📚 參考資料：機構名稱」，機構名稱由程式讀知識庫檔案開頭的「來源機構：」，不經過 LLM。
+# 評測（eval/run_eval.py）計分時會略過這一行，因為年份與文獻編號不是回覆內容本身的數字。
+
+REFERENCES_PREFIX = '📚 參考資料：'
+_KB_DIR = settings.BASE_DIR / 'knowledge_base'
+_TXT_NAME_RE = re.compile(r'[A-Za-z0-9_\-]+\.txt')
+_CITE_STRIP_RE = re.compile(r'[ \t]*' + _CITE_RE.pattern)
+_TXT_PAREN_RE = re.compile(r'[ \t]*[（(][^（）()\n]*?[A-Za-z0-9_\-]+\.txt[^（）()\n]*?[）)]')
+_TXT_PHRASE_RE = re.compile(r'根據\s*[A-Za-z0-9_\-]+\.txt\s*(?:文獻|的資料|的內容)?')
+_URL_RE = re.compile(r'https?://\S+')
+_source_cache: dict = {}
+
+
+def _kb_institutions(filename: str) -> list:
+    """讀知識庫檔案開頭的「來源機構：A / B、C」，回傳機構清單；檔案不存在或沒有這行時回傳空清單。"""
+    if filename not in _source_cache:
+        names = []
+        try:
+            with open(_KB_DIR / filename, encoding='utf-8') as f:
+                for line in f:
+                    if line.startswith('來源機構：'):
+                        names = [n.strip() for n in re.split(r'\s*/\s*|、', line[len('來源機構：'):]) if n.strip()]
+                        break
+        except OSError:
+            pass
+        _source_cache[filename] = names
+    return _source_cache[filename]
+
+
+def _present_sources(response: str) -> str:
+    """把回覆中的檔名出處移除，改在文末列一行參考資料（機構名稱，網路來源列網址）。拒答不處理。"""
+    if _is_refusal(response):
+        return response
+    urls = [u for c in _CITE_RE.findall(response) for u in _URL_RE.findall(c)]
+    refs = []
+    for names in [_kb_institutions(f) for f in _TXT_NAME_RE.findall(response)] + [[u] for u in urls]:
+        for name in names:
+            if name not in refs:
+                refs.append(name)
+
+    text = _CITE_STRIP_RE.sub('', response)
+    text = _TXT_PAREN_RE.sub('', text)
+    text = _TXT_PHRASE_RE.sub('根據文獻', text)
+    text = _TXT_NAME_RE.sub('相關文獻', text)
+    if refs:
+        text = text.rstrip() + f'\n\n{REFERENCES_PREFIX}' + '、'.join(refs)
+    return text
+
+
 # ── 對外介面 ───────────────────────────────────────────────────────────────────
 
 def _build_question(posture: str, user_id: int, user_message: str) -> str:
@@ -526,7 +577,7 @@ async def get_advice_async(posture: str = '', user_id: int = 0, user_message: st
         logger.info(f'[PhysioAgent] Token 用量：{_usage_step(usage)["observation"]}')
         output, check_step = _check_actions(output.strip(), steps)
         extra = [check_step] if check_step else []
-        return _validate_response(output), steps + extra + [_usage_step(usage)]
+        return _present_sources(_validate_response(output)), steps + extra + [_usage_step(usage)]
     except asyncio.TimeoutError as e:
         logger.error(f'[PhysioAgent] OpenAI 請求逾時（{_LLM_TIMEOUT_SECONDS}秒）')
         raise RuntimeError(ERR_TIMEOUT) from e
