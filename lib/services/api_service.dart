@@ -156,6 +156,7 @@ class ApiService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('auth_token');
     await prefs.remove('user_email');
+    await prefs.remove('last_chair_device_id');
   }
 
   static Future<String?> deleteAccount(String password) async {

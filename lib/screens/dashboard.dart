@@ -7,6 +7,15 @@ import '../state/chair_sync_controller.dart';
 import '../services/api_service.dart';
 import '../state/wellness_controller.dart';
 
+String _postureDuration(Map<String, dynamic> item, double sittingMinutes) {
+  final minutes = item['minutes'] as num? ?? 0;
+  final ratio = item['ratio'] as num? ?? 0;
+  // The API can report whole minutes alongside a more precise time ratio.
+  final duration = minutes == 0 ? ratio * sittingMinutes : minutes;
+  if (duration > 0 && duration < 1) return '不到 1 分鐘';
+  return '${minutes.toInt()} 分鐘';
+}
+
 class DashboardPage extends StatefulWidget {
   const DashboardPage({
     super.key,
@@ -680,7 +689,10 @@ class _DashboardPageState extends State<DashboardPage> {
                     final display =
                         item['display']?.toString() ??
                         ApiService.toDisplayName(code);
-                    final minutes = (item['minutes'] as num?)?.toInt() ?? 0;
+                    final duration = _postureDuration(
+                      item,
+                      widget.controller.sittingMinutes,
+                    );
                     final episodes = (item['episodes'] as num?)?.toInt() ?? 0;
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 7),
@@ -723,7 +735,7 @@ class _DashboardPageState extends State<DashboardPage> {
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: [
                                 Text(
-                                  '$minutes 分鐘・$episodes 次',
+                                  '$duration・$episodes 次',
                                   style: const TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w900,
@@ -904,8 +916,10 @@ class HealthReportPage extends StatelessWidget {
                           final display =
                               item['display']?.toString() ??
                               ApiService.toDisplayName(code);
-                          final minutes =
-                              (item['minutes'] as num?)?.toInt() ?? 0;
+                          final duration = _postureDuration(
+                            item,
+                            controller.sittingMinutes,
+                          );
                           final ratio =
                               (item['ratio'] as num?)?.toDouble() ?? 0;
                           final color = ApiService.postureColor(code);
@@ -924,7 +938,7 @@ class HealthReportPage extends StatelessWidget {
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  '$display  $minutes 分  ${(ratio * 100).round()}%',
+                                  '$display  $duration  ${(ratio * 100).round()}%',
                                   style: const TextStyle(
                                     color: Color(0xFF334155),
                                     fontWeight: FontWeight.w700,

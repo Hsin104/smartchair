@@ -49,13 +49,6 @@ class _AuthPageState extends State<AuthPage> {
   void initState() {
     super.initState();
     _mode = widget.initialMode;
-    _loadSavedChair();
-  }
-
-  Future<void> _loadSavedChair() async {
-    final chairId = await ApiService.getSavedChairId();
-    if (!mounted) return;
-    setState(() => _selectedChairId = chairId);
   }
 
   @override
@@ -83,7 +76,7 @@ class _AuthPageState extends State<AuthPage> {
           (chair) => chair['device_id']?.toString() == _selectedChairId,
         )
         ? _selectedChairId
-        : chairs.first['device_id']?.toString();
+        : null;
 
     return showDialog<String>(
       context: context,
@@ -133,7 +126,7 @@ class _AuthPageState extends State<AuthPage> {
     );
   }
 
-  Future<void> _chooseChair({bool promptAfterAuth = false}) async {
+  Future<void> _chooseChair() async {
     if (_isLoadingChairs) return;
     setState(() => _isLoadingChairs = true);
     try {
@@ -151,6 +144,7 @@ class _AuthPageState extends State<AuthPage> {
       final selectedId = await _showChairPicker(onlineChairs);
       if (!mounted || selectedId == null) return;
       await ApiService.saveChairId(selectedId);
+      if (!mounted) return;
       setState(() => _selectedChairId = selectedId);
     } catch (_) {
       if (!mounted) return;
@@ -210,15 +204,20 @@ class _AuthPageState extends State<AuthPage> {
 
     if (!mounted) return;
 
-    setState(() => _isSubmitting = false);
-
     if (result.success) {
-      if (_mode == AuthMode.login) {
-        await _chooseChair(promptAfterAuth: true);
+      if (_mode == AuthMode.login && _selectedChairId == null) {
+        await _chooseChair();
+        if (_selectedChairId == null) {
+          await ApiService.logout();
+          if (!mounted) return;
+          setState(() => _isSubmitting = false);
+          return;
+        }
       }
       if (!mounted) return;
       Navigator.of(context).pop(result.email);
     } else {
+      setState(() => _isSubmitting = false);
       if (_mode == AuthMode.login) {
         final errorCode = result.errorCode?.toUpperCase();
         final authError = errorCode == 'USER_NOT_FOUND'
@@ -696,7 +695,9 @@ class _AuthPageState extends State<AuthPage> {
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton(
-                          onPressed: _isSubmitting ? null : _submit,
+                          onPressed: _isSubmitting || _isLoadingChairs
+                              ? null
+                              : _submit,
                           child: Text(_isSubmitting ? '處理中...' : _title),
                         ),
                       ),

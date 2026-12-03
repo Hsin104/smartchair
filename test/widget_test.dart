@@ -1,10 +1,21 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:smart_chair_app/main.dart';
 import 'package:smart_chair_app/screens/auth_page.dart';
 import 'package:smart_chair_app/services/api_service.dart';
 
 void main() {
+  test('logout clears the saved chair selection', () async {
+    SharedPreferences.setMockInitialValues({});
+    await ApiService.saveChairId('chair-01');
+    expect(await ApiService.getSavedChairId(), 'chair-01');
+
+    await ApiService.logout();
+
+    expect(await ApiService.getSavedChairId(), isNull);
+  });
+
   testWidgets('App shell renders', (WidgetTester tester) async {
     await tester.pumpWidget(const SmartChairApp());
     expect(find.text('智慧座椅'), findsOneWidget);
