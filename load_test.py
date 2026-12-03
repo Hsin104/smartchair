@@ -28,6 +28,7 @@
 
 import argparse
 import json
+import os
 import random
 import statistics
 import sys
@@ -38,7 +39,8 @@ from collections import Counter
 import requests
 
 LOADTEST_USER = 'loadtest_bot'
-LOADTEST_PASS = 'LoadTest#2026'
+# 測試帳號密碼不寫在公開 repo，執行前設定環境變數 LOADTEST_PASSWORD
+LOADTEST_PASS = os.environ.get('LOADTEST_PASSWORD') or sys.exit('請先設定環境變數 LOADTEST_PASSWORD（測試帳號的密碼）')
 
 SEAT_KEYS = [
     'left_back', 'left_mid', 'left_front',

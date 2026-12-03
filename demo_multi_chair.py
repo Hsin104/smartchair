@@ -14,6 +14,7 @@
 
 import argparse
 import json
+import os
 import sys
 import threading
 import time
@@ -24,7 +25,8 @@ import requests
 
 BASE = 'http://localhost:8000/api'
 BROKER = ('localhost', 1883)
-PASSWORD = 'DemoChair#2026'
+# 測試帳號密碼不寫在公開 repo，執行前設定環境變數 DEMO_PASSWORD
+PASSWORD = os.environ.get('DEMO_PASSWORD') or sys.exit('請先設定環境變數 DEMO_PASSWORD（測試帳號的密碼）')
 
 ALICE, BOB = 'demo_alice', 'demo_bob'
 CHAIR_A, CHAIR_B, CHAIR_C = 'chair_A1B2C3', 'chair_D4E5F6', 'chair_G7H8I9'

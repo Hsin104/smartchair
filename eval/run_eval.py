@@ -16,6 +16,7 @@ Physio Agent 防幻覺自動評測（指標定義見 eval/README.md）
 
 import argparse
 import json
+import os
 import re
 import statistics
 import sys
@@ -31,7 +32,8 @@ TESTSET = HERE / 'hallucination_testset.json'
 RESULTS_DIR = HERE / 'results'
 
 EVAL_USER = 'eval_bot'
-EVAL_PASS = 'EvalBot#2026'
+# 密碼不寫在公開 repo：正式主機的值在主機 .env 的 EVAL_BOT_PASSWORD，本機測試自行設定同名環境變數
+EVAL_PASS = os.getenv('EVAL_BOT_PASSWORD', '')
 JOB_TIMEOUT = 120
 POLL_INTERVAL = 2
 
@@ -86,6 +88,8 @@ def check_budget(n_agent, n_judge, judge_model, budget):
 # ── 呼叫 Agent ────────────────────────────────────────────────────────────────
 
 def login(base, headers):
+    if not EVAL_PASS:
+        sys.exit('請先設定環境變數 EVAL_BOT_PASSWORD（評測帳號 eval_bot 的密碼；正式主機的值在主機 .env）')
     requests.post(f'{base}/api/register', headers=headers,
                   json={'username': EVAL_USER, 'password': EVAL_PASS, 'height': 170, 'weight': 65}, timeout=15)
     r = requests.post(f'{base}/api/login', headers=headers,

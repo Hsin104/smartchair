@@ -189,6 +189,11 @@ CORS_ALLOW_HEADERS = list(default_headers) + [
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 OPENAI_MODEL   = os.getenv('OPENAI_MODEL', 'gpt-4o-mini')
 
+# AI 建議每人每天上限（金鑰是教授自費的預付額度，註冊又是開放的，避免被大量呼叫燒光）。0 代表不限制。
+# 評測帳號不受限制（評測前會先估算花費並取得同意）。
+AGENT_DAILY_LIMIT = int(os.getenv('AGENT_DAILY_LIMIT', 20))
+AGENT_DAILY_LIMIT_EXEMPT = [u for u in os.getenv('AGENT_DAILY_LIMIT_EXEMPT', 'eval_bot').split(',') if u]
+
 # 自動離座：椅子連續這麼多秒沒偵測到人（或椅子離線），就結束入座並通知使用者（設計 4-2、4-3）
 AUTO_CHECKOUT_SECONDS = int(os.getenv('AUTO_CHECKOUT_SECONDS', 600))
 

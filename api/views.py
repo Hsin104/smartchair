@@ -723,6 +723,23 @@ def posture_create(request):
     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
+def _agent_quota_response(user, used):
+    """今天的 AI 建議次數已達上限時回傳 429 Response，否則回傳 None。"""
+    limit = django_settings.AGENT_DAILY_LIMIT
+    if limit <= 0 or user.username in django_settings.AGENT_DAILY_LIMIT_EXEMPT or used < limit:
+        return None
+    return Response({
+        'success':    False,
+        'error_code': 'AGENT_DAILY_LIMIT',
+        'error':      f'今天的 AI 建議已達 {limit} 次上限，請明天再試',
+        'limit':      limit,
+    }, status=status.HTTP_429_TOO_MANY_REQUESTS)
+
+
+def _today_start():
+    return timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def agent_advice(request):
@@ -748,6 +765,12 @@ def agent_advice(request):
     error = validate_request(request.data, AGENT_SCHEMA)
     if error:
         return Response({'schema_error': error}, status=status.HTTP_400_BAD_REQUEST)
+
+    # 舊版同步介面不建立 AgentJob，以今天的 AgentLog 筆數計（含非同步任務完成的紀錄，算法較保守）
+    limited = _agent_quota_response(
+        request.user, AgentLog.objects.filter(user=request.user, timestamp__gte=_today_start()).count())
+    if limited:
+        return limited
 
     posture      = request.data.get('posture', '')
     # 選填欄位：沒帶、空字串、null、只有空白都視同沒填，不把空白當成症狀描述交給 Agent
@@ -793,6 +816,12 @@ def agent_job_create(request):
     error = validate_request(request.data, AGENT_SCHEMA)
     if error:
         return Response({'schema_error': error}, status=status.HTTP_400_BAD_REQUEST)
+
+    # 失敗的任務（例如 OpenAI 額度用完）不算進次數，使用者不會因為系統錯誤被扣次數
+    limited = _agent_quota_response(request.user, AgentJob.objects.filter(
+        user=request.user, created_at__gte=_today_start()).exclude(status=AgentJob.STATUS_FAILED).count())
+    if limited:
+        return limited
 
     job = AgentJob.objects.create(
         user=request.user,

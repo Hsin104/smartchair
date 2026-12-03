@@ -8,7 +8,7 @@ services:
       POSTGRES_PASSWORD: admin123
       POSTGRES_DB: smartchair
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"   # 只給本機（資料庫帳密在公開 repo，不可對區網開放）
     volumes:
       - db_data:/var/lib/postgresql/data
 
@@ -17,7 +17,7 @@ services:
     container_name: smartchair-mqtt
     restart: unless-stopped
     ports:
-      - "1883:1883"
+      - "127.0.0.1:1883:1883"   # 本機測試用 broker，允許匿名，只給本機
     volumes:
       - ./mosquitto/config/mosquitto.conf:/mosquitto/config/mosquitto.conf
       - mqtt_data:/mosquitto/data
@@ -103,7 +103,7 @@ services:
     environment:
       DB_HOST: db
     ports:
-      - "8010:8010"
+      - "127.0.0.1:8010:8010"   # MCP 沒有驗證，只給本機；容器之間用 mcp:8010
     volumes:
       - faiss_data:/root/smartchair_faiss
     command: python manage.py mcp_server

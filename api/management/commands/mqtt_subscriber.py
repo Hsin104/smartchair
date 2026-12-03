@@ -180,9 +180,10 @@ def _handle_pressure(device_id: str, payload: dict):
         username = payload.get('username', DEFAULT_USERNAME)
         user, created = User.objects.get_or_create(username=username)
         if created:
-            user.set_password('changeme')
+            # 這個帳號只用來收「沒入座時」的資料，不需要登入；不設可登入的密碼（以前的預設密碼寫在公開 repo）
+            user.set_unusable_password()
             user.save()
-            print(f'[MQTT] 自動建立使用者：{username}（密碼：changeme，請盡快修改）')
+            print(f'[MQTT] 自動建立使用者：{username}（無法登入，只收未入座時的資料）')
         print(f'[MQTT] 無 active session，使用 fallback：{user.username}')
 
     seat_data, back_data = parse_esp32_payload(payload)

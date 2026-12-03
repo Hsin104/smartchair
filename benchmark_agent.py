@@ -20,6 +20,8 @@ async：每個使用者呼叫 POST /api/agent/jobs 拿到任務編號，之後�
 
 import argparse
 import json
+import os
+import sys
 import statistics
 import threading
 import time
@@ -28,7 +30,8 @@ from collections import Counter
 import requests
 
 BENCH_USER = 'agent_bench_bot'
-BENCH_PASS = 'AgentBench#2026'
+# 測試帳號密碼不寫在公開 repo，執行前設定環境變數 BENCH_PASSWORD
+BENCH_PASS = os.environ.get('BENCH_PASSWORD') or sys.exit('請先設定環境變數 BENCH_PASSWORD（測試帳號的密碼）')
 CLIENT_TIMEOUT = 90     # 與 App 的 AI 請求 timeout 相同
 POLL_INTERVAL = 2
 
