@@ -199,10 +199,6 @@ class ApiService {
     if (auth && token != null && token.isNotEmpty) {
       headers['Authorization'] = 'Token $token';
     }
-    debugPrint(
-      'ApiService._headers -> tokenPresent=${token != null && token.isNotEmpty}, auth=$auth',
-    );
-    debugPrint('ApiService._headers -> headers=$headers');
     return headers;
   }
 
@@ -572,10 +568,9 @@ class ApiService {
         return (
           success: false,
           advice: '',
-          message: _extractMessage(
-            submitData,
-            '送出 AI 建議失敗：${submitRes.statusCode}',
-          ),
+          message:
+              (submitRes.statusCode == 429 ? _agentError(submitData) : null) ??
+              _extractMessage(submitData, '送出 AI 建議失敗：${submitRes.statusCode}'),
           postureDisplay: null,
           posture: null,
           recommendedExercises: const <Map<String, dynamic>>[],
@@ -621,7 +616,7 @@ class ApiService {
           return (
             success: false,
             advice: '',
-            message: _extractMessage(data, 'AI 建議生成失敗。'),
+            message: _agentError(data) ?? _extractMessage(data, 'AI 建議生成失敗。'),
             postureDisplay: null,
             posture: null,
             recommendedExercises: const <Map<String, dynamic>>[],
@@ -660,7 +655,8 @@ class ApiService {
         posture: null,
         recommendedExercises: const <Map<String, dynamic>>[],
       );
-    } catch (_) {
+    } catch (error, stackTrace) {
+      debugPrint('AI 建議 API 發生錯誤：$error\n$stackTrace');
       return (
         success: false,
         advice: '',
@@ -670,6 +666,11 @@ class ApiService {
         recommendedExercises: const <Map<String, dynamic>>[],
       );
     }
+  }
+
+  static String? _agentError(Map<String, dynamic>? data) {
+    final error = data?['error'];
+    return error is String && error.trim().isNotEmpty ? error : null;
   }
 
   static List<Map<String, dynamic>> _decodeRecommendedExercises(Object? value) {

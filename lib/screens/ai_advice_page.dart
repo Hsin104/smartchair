@@ -63,7 +63,7 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
     }
   }
 
-  Future<void> _requestAgentAdvice() async {
+  Future<void> _requestAgentAdvice(String postureCode) async {
     if (_isFetchingAdvice) return;
 
     if (!widget.isLoggedIn) {
@@ -73,7 +73,7 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
       return;
     }
 
-    if (widget.controller.postureCode.isEmpty) {
+    if (postureCode.isEmpty) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('目前尚未取得姿勢資料，請稍後再試。')));
@@ -92,7 +92,7 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
 
     try {
       final result = await ApiService.getAdvice(
-        widget.controller.postureCode,
+        postureCode,
         userMessage: safeMessage,
       );
 
@@ -105,7 +105,11 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
           _recommendedExercises = result.recommendedExercises;
         });
         widget.wellnessController.setAiAdviceTasks(result.recommendedExercises);
-        await widget.wellnessController.refreshDailyTasks();
+        try {
+          await widget.wellnessController.refreshDailyTasks();
+        } catch (error, stackTrace) {
+          debugPrint('更新每日伸展任務時發生錯誤：$error\n$stackTrace');
+        }
       } else {
         messenger.showSnackBar(SnackBar(content: Text(result.message)));
         setState(() {
@@ -115,7 +119,8 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
         });
         widget.wellnessController.setAiAdviceTasks(const []);
       }
-    } catch (_) {
+    } catch (error, stackTrace) {
+      debugPrint('取得 AI 建議時發生錯誤：$error\n$stackTrace');
       if (!mounted) return;
       messenger.showSnackBar(const SnackBar(content: Text('取得 AI 建議時發生錯誤。')));
       setState(() {
@@ -231,7 +236,6 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
   }
 
   Widget _buildExerciseCards() {
-    if (_recommendedExercises.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -343,8 +347,8 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
   @override
   Widget build(BuildContext context) {
     final postureCode = widget.controller.postureCode;
-    final postureLabel = widget.controller.postureLabel.isNotEmpty
-        ? widget.controller.postureLabel
+    final postureLabel = postureCode.isNotEmpty
+        ? ApiService.toDisplayName(postureCode)
         : '尚未同步';
     final risk = postureCode.isNotEmpty
         ? ApiService.toRisk(postureCode)
@@ -501,8 +505,10 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
                               ),
                             ),
                           ),
-                    const SizedBox(height: 16),
-                    _buildExerciseCards(),
+                    if (_recommendedExercises.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      _buildExerciseCards(),
+                    ],
                     const SizedBox(height: 16),
                     TextField(
                       controller: _userMessageController,
@@ -540,7 +546,7 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
                       child: FilledButton.icon(
                         onPressed: _isFetchingAdvice
                             ? null
-                            : _requestAgentAdvice,
+                            : () => _requestAgentAdvice(postureCode),
                         icon: _isFetchingAdvice
                             ? const SizedBox(
                                 width: 18,

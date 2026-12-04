@@ -223,8 +223,11 @@ class WellnessController extends ChangeNotifier {
     }
 
     _dailyTasks = exercises.take(6).map(_taskFromExercise).toList();
+    await prefs.setString(
+      _key('dailyTasks'),
+      jsonEncode(exercises.take(6).toList()),
+    );
     await prefs.setString(_key('dailyTasksDate'), today);
-    await prefs.setString(_key('dailyTasks'), jsonEncode(exercises.take(6)));
   }
 
   WellnessTask _taskFromExercise(Map<String, dynamic> exercise) {
