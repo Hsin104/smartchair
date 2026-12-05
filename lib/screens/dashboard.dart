@@ -129,14 +129,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
     try {
       final chairId = await ApiService.getSavedChairId();
-      if (chairId == null || chairId.isEmpty) {
-        if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('請先登出並重新登入以選擇椅子。')));
-        }
-        return;
-      }
+      if (!mounted || chairId == null || chairId.isEmpty) return;
       final checkin = await ApiService.chairCheckin(deviceId: chairId);
       if (!mounted || !checkin.success) {
         if (mounted) {
@@ -248,7 +241,7 @@ class _DashboardPageState extends State<DashboardPage> {
         if (mounted) {
           ScaffoldMessenger.of(
             context,
-          ).showSnackBar(const SnackBar(content: Text('請先重新登入並選擇椅子。')));
+          ).showSnackBar(const SnackBar(content: Text('請先到個人設定新增椅子。')));
         }
         return;
       }

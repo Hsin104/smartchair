@@ -127,14 +127,14 @@ class _AuthPageState extends State<AuthPage> {
   }
 
   Future<void> _chooseChair() async {
-    if (_isLoadingChairs) return;
+    if (_isLoadingChairs || _isSubmitting) return;
     setState(() => _isLoadingChairs = true);
     try {
       final chairs = await ApiService.getChairs();
       final onlineChairs = chairs
           .where((chair) => chair['online'] == true)
           .toList();
-      if (!mounted) return;
+      if (!mounted || _isSubmitting) return;
       if (onlineChairs.isEmpty) {
         ScaffoldMessenger.of(
           context,
@@ -143,8 +143,6 @@ class _AuthPageState extends State<AuthPage> {
       }
       final selectedId = await _showChairPicker(onlineChairs);
       if (!mounted || selectedId == null) return;
-      await ApiService.saveChairId(selectedId);
-      if (!mounted) return;
       setState(() => _selectedChairId = selectedId);
     } catch (_) {
       if (!mounted) return;
@@ -160,6 +158,11 @@ class _AuthPageState extends State<AuthPage> {
     if (!_formKey.currentState!.validate()) return;
 
     final username = _usernameController.text.trim();
+    setState(() {
+      _isSubmitting = true;
+      _usernameServerError = '';
+      _passwordServerError = '';
+    });
 
     if (_mode == AuthMode.login) {
       final usernameExists = await ApiService.usernameExists(username);
@@ -188,11 +191,7 @@ class _AuthPageState extends State<AuthPage> {
       }
     }
 
-    setState(() {
-      _isSubmitting = true;
-      _usernameServerError = '';
-      _passwordServerError = '';
-    });
+    if (!mounted) return;
 
     final result = _mode == AuthMode.login
         ? await ApiService.login(username, _passwordController.text)
@@ -205,14 +204,9 @@ class _AuthPageState extends State<AuthPage> {
     if (!mounted) return;
 
     if (result.success) {
-      if (_mode == AuthMode.login && _selectedChairId == null) {
-        await _chooseChair();
-        if (_selectedChairId == null) {
-          await ApiService.logout();
-          if (!mounted) return;
-          setState(() => _isSubmitting = false);
-          return;
-        }
+      final selectedChairId = _selectedChairId;
+      if (_mode == AuthMode.login && selectedChairId != null) {
+        await ApiService.saveChairId(selectedChairId);
       }
       if (!mounted) return;
       Navigator.of(context).pop(result.email);
@@ -530,7 +524,7 @@ class _AuthPageState extends State<AuthPage> {
                               Expanded(
                                 child: Text(
                                   _selectedChairId == null
-                                      ? '尚未選擇椅子'
+                                      ? '尚未選擇椅子（選填）'
                                       : '目前椅子：$_selectedChairId',
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w700,
@@ -695,9 +689,7 @@ class _AuthPageState extends State<AuthPage> {
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton(
-                          onPressed: _isSubmitting || _isLoadingChairs
-                              ? null
-                              : _submit,
+                          onPressed: _isSubmitting ? null : _submit,
                           child: Text(_isSubmitting ? '處理中...' : _title),
                         ),
                       ),

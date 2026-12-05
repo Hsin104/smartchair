@@ -198,7 +198,7 @@ class _SettingPageState extends State<SettingPage> {
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => AlertDialog(
-          title: const Text('更換椅子'),
+          title: Text(_savedChairId == null ? '新增椅子' : '更換椅子'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -262,8 +262,9 @@ class _SettingPageState extends State<SettingPage> {
       if (!mounted || selectedId == null) return;
       await ApiService.saveChairId(selectedId);
       if (!mounted) return;
+      final action = _savedChairId == null ? '已新增椅子' : '已更換椅子';
       setState(() => _savedChairId = selectedId);
-      messenger.showSnackBar(SnackBar(content: Text('已更換椅子：$selectedId')));
+      messenger.showSnackBar(SnackBar(content: Text('$action：$selectedId')));
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -1028,13 +1029,13 @@ class _SettingPageState extends State<SettingPage> {
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.swap_horiz_rounded),
-                    label: Text(_savedChairId == null ? '選擇椅子' : '更換椅子'),
+                    label: Text(_savedChairId == null ? '新增椅子' : '更換椅子'),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
               const Text(
-                '只會列出目前 online 的椅子；更換後下次同步會使用新椅子編號。',
+                '椅子開機連線後，就會出現在清單中。',
                 style: TextStyle(color: Color(0xFF64738B)),
               ),
             ],

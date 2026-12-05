@@ -26,6 +26,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   int currentIndex = 0;
+  int _dashboardVersion = 0;
   bool _isLoggedIn = false;
   String? _userEmail;
   int _authRefreshVersion = 0;
@@ -151,6 +152,7 @@ class _HomePageState extends State<HomePage> {
 
     final pages = [
       DashboardPage(
+        key: ValueKey(_dashboardVersion),
         controller: widget.chairSyncController,
         isLoggedIn: _isLoggedIn,
         wellnessController: widget.wellnessController,
@@ -221,8 +223,11 @@ class _HomePageState extends State<HomePage> {
                           IconButton(
                             tooltip: '個人設定',
                             icon: const Icon(Icons.settings_outlined),
-                            onPressed: () {
-                              Navigator.of(context).push(
+                            onPressed: () async {
+                              final previousChair =
+                                  await ApiService.getSavedChairId();
+                              if (!context.mounted) return;
+                              await Navigator.of(context).push(
                                 MaterialPageRoute(
                                   builder: (_) => Scaffold(
                                     appBar: AppBar(title: const Text('個人設定')),
@@ -230,6 +235,17 @@ class _HomePageState extends State<HomePage> {
                                   ),
                                 ),
                               );
+                              if (!mounted ||
+                                  !_isLoggedIn ||
+                                  previousChair != null)
+                                return;
+                              final selectedChair =
+                                  await ApiService.getSavedChairId();
+                              if (mounted &&
+                                  _isLoggedIn &&
+                                  selectedChair != null) {
+                                setState(() => _dashboardVersion++);
+                              }
                             },
                           ),
                           IconButton(
