@@ -134,6 +134,35 @@ class ChairSyncController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<List<Map<String, dynamic>>> getRecentWeeklyReports() async {
+    const count = 3;
+    final response = await ApiService.getNotificationHistory(
+      limit: count,
+      kind: 'weekly',
+    );
+    var reports = response.where((item) => item['kind'] == 'weekly').toList();
+    if (reports.length < count) {
+      // Older backends may ignore the kind filter.
+      final history = await ApiService.getNotificationHistory(limit: 200);
+      final fallback = history
+          .where((item) => item['kind'] == 'weekly')
+          .toList();
+      if (fallback.length > reports.length) {
+        reports = fallback;
+      }
+    }
+    final dates = {
+      for (final report in reports)
+        report: DateTime.tryParse(
+          (report['timestamp'] ?? report['time'] ?? '').toString(),
+        ),
+    };
+    if (dates.values.every((date) => date != null)) {
+      reports.sort((a, b) => dates[b]!.compareTo(dates[a]!));
+    }
+    return reports.take(count).map(_notificationEntry).toList();
+  }
+
   Future<void> _pullFromServer() async {
     try {
       // Pull latest posture history and notification history
@@ -186,24 +215,7 @@ class ChairSyncController extends ChangeNotifier {
             n['kind']?.toString() == 'auto_checkout' &&
             notificationId != null &&
             !_knownNotificationIds.contains(notificationId);
-        final displayPosture = _notificationPostureLabel(n);
-        final kind = n['kind']?.toString() ?? 'posture';
-        final isWeekly = kind == 'weekly';
-        final title = isWeekly ? '週報' : displayPosture;
-        final message = _notificationMessage(n, displayPosture);
-        final time = _notificationTime(n);
-        final color = isWeekly
-            ? const Color(0xFF2563EB)
-            : ApiService.postureColor(displayPosture);
-        notifications.add({
-          'id': notificationId,
-          'title': title,
-          'time': time.isNotEmpty ? time : _formatNow(),
-          'message': message,
-          'kind': kind,
-          'icon': Icons.notifications_active_rounded,
-          'color': color,
-        });
+        notifications.add(_notificationEntry(n));
         if (notificationId != null) {
           _knownNotificationIds.add(notificationId);
         }
@@ -222,6 +234,24 @@ class ChairSyncController extends ChangeNotifier {
     } catch (_) {
       // ignore network errors; keep current local state
     }
+  }
+
+  Map<String, dynamic> _notificationEntry(Map<String, dynamic> item) {
+    final displayPosture = _notificationPostureLabel(item);
+    final kind = item['kind']?.toString() ?? 'posture';
+    final isWeekly = kind == 'weekly';
+    final time = _notificationTime(item);
+    return {
+      'id': item['id']?.toString(),
+      'title': isWeekly ? '週報' : displayPosture,
+      'time': time.isNotEmpty ? time : _formatNow(),
+      'message': _notificationMessage(item, displayPosture),
+      'kind': kind,
+      'icon': Icons.notifications_active_rounded,
+      'color': isWeekly
+          ? const Color(0xFF2563EB)
+          : ApiService.postureColor(displayPosture),
+    };
   }
 
   String _formatNow() {
