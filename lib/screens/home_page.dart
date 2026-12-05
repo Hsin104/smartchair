@@ -26,6 +26,7 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   int currentIndex = 0;
+  bool _hasOpenedAiAdvice = false;
   int _dashboardVersion = 0;
   bool _isLoggedIn = false;
   String? _userEmail;
@@ -81,6 +82,7 @@ class _HomePageState extends State<HomePage> {
         _userEmail = email;
         if (!loggedIn) {
           currentIndex = 0;
+          _hasOpenedAiAdvice = false;
         }
       });
 
@@ -97,6 +99,13 @@ class _HomePageState extends State<HomePage> {
 
   void _showMsg(String msg) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  void _selectPage(int index) {
+    setState(() {
+      currentIndex = index;
+      if (index == 1) _hasOpenedAiAdvice = true;
+    });
   }
 
   Future<void> _openAuth(AuthMode mode) async {
@@ -156,7 +165,7 @@ class _HomePageState extends State<HomePage> {
         controller: widget.chairSyncController,
         isLoggedIn: _isLoggedIn,
         wellnessController: widget.wellnessController,
-        onOpenAi: () => setState(() => currentIndex = 1),
+        onOpenAi: () => _selectPage(1),
         onOpenGarden: () => setState(() => currentIndex = 2),
         onOpenSettings: () => setState(() => currentIndex = 0),
       ),
@@ -296,9 +305,7 @@ class _HomePageState extends State<HomePage> {
                                           borderRadius: BorderRadius.circular(
                                             18,
                                           ),
-                                          onTap: () => setState(
-                                            () => currentIndex = pageIndex,
-                                          ),
+                                          onTap: () => _selectPage(pageIndex),
                                           child: AnimatedContainer(
                                             duration: const Duration(
                                               milliseconds: 180,
@@ -382,7 +389,22 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
               ),
-              Expanded(child: pages[currentIndex]),
+              Expanded(
+                child: IndexedStack(
+                  index: currentIndex == 1 ? 1 : 0,
+                  sizing: StackFit.expand,
+                  children: [
+                    if (currentIndex == 1)
+                      const SizedBox.shrink()
+                    else
+                      pages[currentIndex],
+                    if (_hasOpenedAiAdvice)
+                      pages[1]
+                    else
+                      const SizedBox.shrink(),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
