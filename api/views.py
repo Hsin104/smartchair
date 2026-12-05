@@ -903,11 +903,29 @@ def notification_pending(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def notification_history(request):
-    """GET /api/notification/history — 查詢通知歷史紀錄（前端通知頁用）。"""
-    limit = int(request.query_params.get('limit', 50))
-    notifications = Notification.objects.filter(
-        user=request.user
-    ).order_by('-timestamp')[:limit]
+    """
+    GET /api/notification/history — 查詢通知歷史紀錄（前端通知頁用）。
+
+    參數（皆選填）:
+        kind:  posture／auto_checkout／weekly，只回傳這一類（先篩選再取 limit 筆）；
+               例如 ?kind=weekly&limit=3 為最近三份週報，不會被大量坐姿提醒擠掉
+        limit: 1～200，預設 50
+    """
+    kind = request.query_params.get('kind')
+    if kind is not None and kind not in dict(Notification.KIND_CHOICES):
+        return Response({'error': f'kind 須為 {"、".join(dict(Notification.KIND_CHOICES))} 其中之一'},
+                        status=status.HTTP_400_BAD_REQUEST)
+    try:
+        limit = int(request.query_params.get('limit', 50))
+    except ValueError:
+        limit = 0
+    if not 1 <= limit <= 200:
+        return Response({'error': 'limit 須為 1～200 的整數'}, status=status.HTTP_400_BAD_REQUEST)
+
+    notifications = Notification.objects.filter(user=request.user)
+    if kind:
+        notifications = notifications.filter(kind=kind)
+    notifications = notifications.order_by('-timestamp')[:limit]
     data = [
         {
             'id': n.id,

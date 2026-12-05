@@ -270,6 +270,13 @@
 
 通知沒有 `posture` 欄位，坐姿名稱寫在 `message` 裡。
 
+**只查某一類通知**：加上 `kind`，後端先篩選這一類再取最新 `limit` 筆（只查自己的、由新到舊）。例如最近三份週報：
+`GET /notification/history?kind=weekly&limit=3`
+提醒再多也不會把週報擠掉，前端「從最多 200 筆裡找週報」的備援可以拿掉。
+
+- `kind` 只接受 `posture`、`auto_checkout`、`weekly`；`limit` 為 1～200（預設 50）。不合法時回 400。
+- 不帶 `kind` 時和以前一樣，回傳所有類型。
+
 ---
 
 ## 五、錯誤格式
