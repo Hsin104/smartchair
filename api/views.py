@@ -11,7 +11,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from django.contrib.auth import authenticate
 from django.core.mail import send_mail
 from django.conf import settings as django_settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
@@ -982,9 +982,21 @@ def chair_checkin(request):
     if chair is None:
         return Response({'error': f'找不到這張椅子（{device_id}），請確認編號，或確認椅子已開機連線'},
                         status=status.HTTP_404_NOT_FOUND)
-    _end_sessions(ChairSession.objects.filter(is_active=True, user=request.user).exclude(chair=chair))
-    ChairSession.objects.filter(is_active=True, chair=chair).update(is_active=False)
-    ChairSession.objects.create(user=request.user, chair=chair)
+    # 同時有兩個入座請求時依序處理：先鎖使用者、再鎖椅子（固定順序，不會互相等待）。
+    # 資料庫另有唯一限制（一張椅子、一位使用者各最多一筆進行中），這裡沒擋到也不會留下兩筆。
+    try:
+        with transaction.atomic():
+            User.objects.select_for_update().filter(pk=request.user.pk).first()
+            Chair.objects.select_for_update().filter(pk=chair.pk).first()
+            old_chairs = [s.chair for s in ChairSession.objects.filter(is_active=True, user=request.user)
+                          .exclude(chair=chair).select_related('chair') if s.chair]
+            ChairSession.objects.filter(is_active=True, user=request.user).update(is_active=False)
+            ChairSession.objects.filter(is_active=True, chair=chair).update(is_active=False)
+            ChairSession.objects.create(user=request.user, chair=chair)
+    except IntegrityError:
+        return Response({'error': '這張椅子剛好有其他人同時入座，請再試一次'}, status=status.HTTP_409_CONFLICT)
+    for old in old_chairs:      # MQTT 在交易完成後才送，避免交易失敗卻已改了椅子設定
+        push_neutral(old)
     push_neutral(chair, request.user)
     return Response({
         'status':     'checked_in',
@@ -1113,43 +1125,59 @@ def chair_calibration(request):
     return Response(data)
 
 
+OTHER_USER = '（其他使用者）'   # 全形括號不符合帳號規則，不會與真實帳號重複
+
+
+def _occupant(session, request):
+    """
+    椅子目前使用者的公開資訊：只有坐的人是呼叫者本人才回傳帳號與入座時間。
+    別人坐的椅子 username 回 OTHER_USER（App 只用它判斷「使用中」）、since 回 null，不透露是誰、坐多久。
+    """
+    if not session:
+        return {'active': False, 'mine': False, 'username': None, 'since': None}
+    mine = request.user.is_authenticated and session.user_id == request.user.pk
+    return {'active': True, 'mine': mine,
+            'username': session.user.username if mine else OTHER_USER,
+            'since': session.started_at if mine else None}
+
+
 @api_view(['GET'])
+@permission_classes([IsAuthenticated])
 def chair_status(request):
     """
-    GET /api/chair/status?device_id=chair_A1B2C3 — 查詢某張椅子目前是誰在使用（不需要登入）。
+    GET /api/chair/status?device_id=chair_A1B2C3 — 查詢某張椅子的狀態（需要登入）。
 
-    不帶 device_id 時查預設椅子 DEFAULT_CHAIR_DEVICE_ID（舊版 App 不用改）。回傳欄位與舊版相同，另外多 device_id、online。
-    calibrated：目前坐的人是否已有個人校正（記在使用者身上，換椅子也算）。
+    不帶 device_id 時查預設椅子 DEFAULT_CHAIR_DEVICE_ID（舊版 App 不用改）。
+    active：有沒有人坐；mine：是不是呼叫者自己坐。別人坐的椅子不回傳帳號、入座時間與校正狀態（見 _occupant）。
+    calibrated：自己坐時，是否已有個人校正（記在使用者身上，換椅子也算）。
     battery：最後一次回報的電量 {present, percent, voltage, updated_at}；從沒收到過為 null。
              present=false 時請顯示「未偵測到電池」，不是「沒電」。
     """
     chair = Chair.objects.filter(
         device_id=request.query_params.get('device_id') or django_settings.DEFAULT_CHAIR_DEVICE_ID).first()
     session = active_session(chair) if chair else None
-    base = {'device_id': chair.device_id if chair else None, 'online': bool(chair and is_online(chair)),
-            'battery': battery_json(chair) if chair else None}
-    if session:
-        return Response({
-            **base,
-            'active':     True,
-            'username':   session.user.username,
-            'since':      session.started_at,
-            'calibrated': user_calibration(session.user) is not None,
-        })
-    return Response({**base, 'active': False, 'username': None, 'calibrated': False})
+    info = _occupant(session, request)
+    return Response({
+        'device_id':  chair.device_id if chair else None,
+        'online':     bool(chair and is_online(chair)),
+        'battery':    battery_json(chair) if chair else None,
+        **info,
+        'calibrated': bool(info['mine'] and user_calibration(session.user) is not None),
+    })
 
 
 @api_view(['GET'])
 def chair_list(request):
     """
-    GET /api/chairs — 列出所有已登記的椅子與目前狀態（不需要登入）。
+    GET /api/chairs — 列出所有已登記的椅子與目前狀態（不需要登入：App 登入頁就能選椅子）。
 
     椅子在後端第一次收到它的 MQTT 資料時自動登記。online：韌體 2.0 以椅子的 LWT 為準（斷電斷網約 20～25 秒後變 false），
     舊韌體＝最近 15 秒內有收到資料。
+    active：有沒有人坐；mine：是不是呼叫者自己坐（未登入一律 false）。
+    別人坐的椅子 username 為「（其他使用者）」、since 為 null；只有自己坐的椅子才回傳自己的帳號與入座時間。
     """
     chairs = []
     for chair in Chair.objects.all():
-        session = active_session(chair)
         chairs.append({
             'device_id':  chair.device_id,
             'name':       chair.name,
@@ -1157,9 +1185,7 @@ def chair_list(request):
             'last_seen':  chair.last_seen,
             'firmware':   chair.firmware,
             'battery':    battery_json(chair),
-            'active':     bool(session),
-            'username':   session.user.username if session else None,
-            'since':      session.started_at if session else None,
+            **_occupant(active_session(chair), request),
         })
     return Response({'count': len(chairs), 'chairs': chairs})
 
@@ -1301,11 +1327,15 @@ def motor_trigger(request):
 
     手動觸發／測試用（即時提醒由椅子自己震動）。對應依硬體實際位置（api/motor_constants.py）：
         左傾 → M3 M4 | 右傾 → M1 M2 | 前傾 → M1 M4 | 後仰 → M2 M3 | 久坐 → M1 M2 M3 M4
-    指令只送到呼叫者目前坐的那張椅子；沒有入座時送到預設椅子 DEFAULT_CHAIR_DEVICE_ID。
+    指令只送到呼叫者目前坐的那張椅子；沒有入座時回 409，不送任何指令
+    （避免沒入座的人讓別人正在坐的椅子震動）。
     """
     error = validate_request(request.data, MOTOR_TRIGGER_SCHEMA)
     if error:
         return Response({'schema_error': error}, status=status.HTTP_400_BAD_REQUEST)
+    session = user_session(request.user)
+    if not session or not session.chair:
+        return Response({'error': '請先入座，只能觸發自己正在坐的椅子'}, status=status.HTTP_409_CONFLICT)
 
     posture = request.data['posture']
     motors  = MOTOR_MAP.get(posture, [])
@@ -1332,8 +1362,7 @@ def motor_trigger(request):
     )
 
     # 發布真實馬達指令到使用者坐的那張椅子；硬體未連線時安靜失敗，不影響本次回應
-    session = user_session(request.user)
-    device_id = session.chair.device_id if session and session.chair else django_settings.DEFAULT_CHAIR_DEVICE_ID
+    device_id = session.chair.device_id
     published = publish_motor_command(motors, topic=motor_topic(device_id))
 
     return Response({

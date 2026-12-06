@@ -28,10 +28,10 @@
 | 健康介入 | POST | /wellness/complete | 回報完成一個伸展動作 | 是 | App |
 | 健康介入 | GET | /wellness/history | 查詢自己的伸展完成紀錄 | 是 | App |
 | 健康介入 | GET | /wellness/garden | 健康花園點數、等級、連續天數（後端依完成紀錄計算） | 是 | App |
-| 座椅 | POST | /chair/checkin | 登記坐上某張椅子（body 帶 `device_id`，不帶為預設椅子），之後這張椅子的資料算在他名下 | 是 | App |
+| 座椅 | POST | /chair/checkin | 登記坐上某張椅子（body 帶 `device_id`，不帶為預設椅子），之後這張椅子的資料算在他名下；同時入座依序處理，資料庫保證一張椅子、一位使用者各只有一筆進行中 | 是 | App |
 | 座椅 | POST | /chair/checkout | 登記離座 | 是 | App |
-| 座椅 | GET | /chair/status | 查詢某張椅子目前是誰在使用與電量（`?device_id=`，不帶為預設椅子） | 否 | App |
-| 座椅 | GET | /chairs | 列出所有椅子、是否在線、誰在使用、電量（椅子第一次傳資料時自動登記） | 否 | App／管理 |
+| 座椅 | GET | /chair/status | 查詢某張椅子是否有人坐、在線與電量（`?device_id=`，不帶為預設椅子）；別人坐時帳號顯示「（其他使用者）」 | 是 | App |
+| 座椅 | GET | /chairs | 列出所有椅子、是否在線、是否有人坐、電量（椅子第一次傳資料時自動登記）；只有自己坐的椅子回傳帳號，供登入頁選椅子所以不需登入 | 否 | App |
 | 座椅 | POST | /chair/calibrate | 直接指定坐正時的感測值作為個人校正 | 是 | 測試工具 |
 | 座椅 | POST | /chair/calibration | 開始個人校正：椅子取樣 5 秒計算（10 秒沒回應改由後端計算），立即回 202 | 是 | App |
 | 座椅 | GET | /chair/calibration | 查詢校正進度與結果（running／done／failed） | 是 | App |
@@ -39,7 +39,7 @@
 | 提醒 | GET | /notification/history | 查詢坐姿提醒通知紀錄 | 是 | App |
 | 提醒 | GET | /notification/pending | 取出尚未震動的提醒並標記已送出 | 是 | ESP32（硬體功能測試用） |
 | 提醒 | POST | /notification/ack | 回報馬達已震動完成 | 是 | ESP32（硬體功能測試用） |
-| 提醒 | POST | /motor/trigger | 依坐姿手動觸發對應馬達震動 | 是 | 測試工具 |
+| 提醒 | POST | /motor/trigger | 依坐姿手動觸發自己正在坐的椅子的馬達；沒入座回 409 | 是 | 測試工具 |
 | 系統 | GET | /health | 健康檢查：確認服務與資料庫正常 | 否 | 系統 |
 
 共 33 支（`/chair/calibration` 的 GET、POST 合計為 1 支）。另有 MQTT 通道（不是 HTTP API）：每張椅子發布感測資料到 `chair/{device_id}/pressure`，手動馬達指令送到 `chair/{device_id}/vibration/cmd`、個人校正（中立點）以 retained 訊息送到 `chair/{device_id}/config`、開始校正指令送到 `chair/{device_id}/calibration/cmd`，椅子在 `chair/{device_id}/vibration/status` 回報結果。舊韌體的 `chair/pressure/01`、`chair/vibration/01/cmd` 已於 11/21 移除（韌體 2.0 不再使用）。

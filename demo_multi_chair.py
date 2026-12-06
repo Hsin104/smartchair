@@ -235,12 +235,17 @@ def main():
         check(f'{user} 新增 1 則坐姿提醒（kind=posture）', len(new) == 1 and new[0]['kind'] == 'posture',
               str([(n['kind'], n['message']) for n in new]))
 
-    step('[6] GET /api/chairs')
-    chairs = {c['device_id']: c for c in requests.get(f'{BASE}/chairs', timeout=10).json()['chairs']}
+    step('[6] GET /api/chairs：只看得到自己坐的椅子是誰，別人的帳號不公開')
     for user, device_id in ((ALICE, CHAIR_A), (BOB, CHAIR_B)):
+        chairs = {c['device_id']: c for c in
+                  requests.get(f'{BASE}/chairs', headers=headers[user], timeout=10).json()['chairs']}
         c = chairs.get(device_id, {})
-        print(f'  {device_id}：使用者 {c.get("username")}，在線 {c.get("online")}')
-        check(f'{device_id} 坐的是 {user}', c.get('username') == user)
+        print(f'  {user} 查 {device_id}：使用者 {c.get("username")}，mine={c.get("mine")}，在線 {c.get("online")}')
+        check(f'{user} 看得到自己坐 {device_id}', c.get('username') == user and c.get('mine') is True)
+    anon = {c['device_id']: c for c in requests.get(f'{BASE}/chairs', timeout=10).json()['chairs']}
+    check('未登入看不到帳號與入座時間',
+          all(anon.get(d, {}).get('username') != u and anon.get(d, {}).get('since') is None
+              for u, d in ((ALICE, CHAIR_A), (BOB, CHAIR_B))))
 
     step('[7] 手動觸發馬達：指令只送到觸發者坐的那張椅子')
     seen['cmd'].clear()

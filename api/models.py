@@ -223,6 +223,13 @@ class ChairSession(models.Model):
 
     class Meta:
         verbose_name = '座椅使用紀錄'
+        constraints = [
+            # 一張椅子一人、一人一張椅子：同時入座時由資料庫保證不會留下兩筆進行中
+            models.UniqueConstraint(fields=['chair'], condition=models.Q(is_active=True),
+                                    name='one_active_session_per_chair'),
+            models.UniqueConstraint(fields=['user'], condition=models.Q(is_active=True),
+                                    name='one_active_session_per_user'),
+        ]
 
     def __str__(self):
         return f'{self.chair} — {self.user.username} — {"使用中" if self.is_active else "已結束"}'

@@ -15,7 +15,8 @@ from api import calibration
 from api.chairs import (
     battery_json, device_id_from_status_topic, device_id_from_topic, motor_topic, update_battery,
 )
-from api.models import Chair
+from api.models import Chair, ChairSession, MotorLog, User
+from api.views import OTHER_USER
 
 SYNC = {'device_id': 'chair_TEST01', 'type': 'sync', 'norm': [0] * 11,
         'power': {'voltage_v': 7.567, 'battery_pct': 65, 'battery_present': True}}
@@ -46,6 +47,7 @@ class BatteryTests(TestCase):
 
     def test_status_api_returns_battery(self):
         client = APIClient()
+        client.force_authenticate(User.objects.create_user('viewer', password='pw-123456'))
         res = client.get('/api/chair/status', {'device_id': 'chair_TEST01'})
         self.assertIsNone(res.data['battery'])          # 還沒收到過
         update_battery(self.chair, SYNC)
@@ -79,3 +81,84 @@ class NeutralRadiusTests(TestCase):
         payload = pub.call_args[0][1]
         self.assertEqual(payload['normal_radius'], 0.055)
         self.assertEqual(calibration.STABILITY_LIMIT, 0.035)
+
+
+class ChairPrivacyTests(TestCase):
+    """12/07：椅子狀態不透露別人的帳號、沒入座不能觸發馬達、同一張椅子只能有一筆進行中入座。"""
+
+    def setUp(self):
+        self.chair = Chair.objects.create(device_id='chair_TEST03', online=True)
+        self.alice = User.objects.create_user('alice', password='pw-123456')
+        self.bob = User.objects.create_user('bob', password='pw-654321')
+        ChairSession.objects.create(user=self.alice, chair=self.chair)
+
+    def client_for(self, user=None):
+        c = APIClient()
+        if user:
+            c.force_authenticate(user)
+        return c
+
+    def listed(self, client):
+        return next(c for c in client.get('/api/chairs').data['chairs'] if c['device_id'] == 'chair_TEST03')
+
+    def test_chair_list_anonymous_hides_username(self):
+        row = self.listed(self.client_for())
+        self.assertTrue(row['active'])
+        self.assertFalse(row['mine'])
+        self.assertEqual(row['username'], OTHER_USER)
+        self.assertIsNone(row['since'])
+
+    def test_chair_list_other_user_hides_username(self):
+        row = self.listed(self.client_for(self.bob))
+        self.assertEqual((row['username'], row['since'], row['mine']), (OTHER_USER, None, False))
+
+    def test_chair_list_own_chair_shows_self(self):
+        row = self.listed(self.client_for(self.alice))
+        self.assertEqual((row['username'], row['mine']), ('alice', True))
+        self.assertIsNotNone(row['since'])
+
+    def test_chair_list_empty_chair(self):
+        ChairSession.objects.update(is_active=False)
+        row = self.listed(self.client_for())
+        self.assertEqual((row['active'], row['username']), (False, None))
+
+    def test_status_requires_login(self):
+        res = self.client_for().get('/api/chair/status', {'device_id': 'chair_TEST03'})
+        self.assertEqual(res.status_code, 401)
+
+    def test_status_other_user_hidden(self):
+        res = self.client_for(self.bob).get('/api/chair/status', {'device_id': 'chair_TEST03'})
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.data['active'])
+        self.assertEqual((res.data['username'], res.data['since'], res.data['calibrated']), (OTHER_USER, None, False))
+
+    def test_status_own_chair(self):
+        res = self.client_for(self.alice).get('/api/chair/status', {'device_id': 'chair_TEST03'})
+        self.assertEqual((res.data['username'], res.data['mine']), ('alice', True))
+
+    def test_motor_trigger_requires_checkin(self):
+        with mock.patch('api.views.publish_motor_command') as pub:
+            res = self.client_for(self.bob).post('/api/motor/trigger', {'posture': 'left'}, format='json')
+        self.assertEqual(res.status_code, 409)
+        pub.assert_not_called()
+        self.assertFalse(MotorLog.objects.filter(user=self.bob).exists())
+
+    def test_motor_trigger_goes_to_own_chair(self):
+        with mock.patch('api.views.publish_motor_command', return_value=1) as pub:
+            res = self.client_for(self.alice).post('/api/motor/trigger', {'posture': 'left'}, format='json')
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(pub.call_args.kwargs['topic'], 'chair/chair_TEST03/vibration/cmd')
+
+    def test_checkin_replaces_previous_user(self):
+        with mock.patch('api.calibration.publish_json', return_value=True):
+            res = self.client_for(self.bob).post('/api/chair/checkin', {'device_id': 'chair_TEST03'}, format='json')
+        self.assertEqual(res.status_code, 200)
+        active = ChairSession.objects.filter(chair=self.chair, is_active=True)
+        self.assertEqual([s.user.username for s in active], ['bob'])
+
+    def test_db_rejects_second_active_session(self):
+        from django.db import IntegrityError, transaction
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ChairSession.objects.create(user=self.bob, chair=self.chair)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ChairSession.objects.create(user=self.alice, chair=Chair.objects.create(device_id='chair_TEST04'))

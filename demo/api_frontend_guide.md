@@ -73,7 +73,7 @@
 
 椅子換成新韌體後，每張椅子用自己的編號送資料（例如 `chair_A1B2C3`），**入座時沒帶對編號，坐姿資料就不會記到使用者名下**。目前只有一張實體椅子，後端暫時會把「沒帶編號」當成那張椅子；有第二張椅子之後就一定要帶。
 
-1. 入座前讓使用者選椅子：呼叫 `GET /chairs`，列出 `online` 為 `true` 的椅子，已經有人坐的（`username` 不是 null）標示「使用中」
+1. 入座前讓使用者選椅子：呼叫 `GET /chairs`，列出 `online` 為 `true` 的椅子，已經有人坐的（`active` 為 true；舊寫法判斷 `username` 不是 null 也可以）標示「使用中」
 2. 入座：`POST /chair/checkin`，body 帶 `{"device_id": "使用者選的編號"}`
 3. 記住上次坐的椅子，下次預設選它（存在本機即可）
 4. 入座失敗（4xx）時顯示回應的 `error` 訊息，讓使用者重選
@@ -143,8 +143,8 @@
 
 | API | 說明 |
 |---|---|
-| `GET /chair/status?device_id=` | 某張椅子目前誰在用：`device_id`、`online`、`active`、`username`、`since`、`calibrated`、`battery`（不帶參數＝目前唯一那張實體椅子） |
-| `GET /chairs` | 所有椅子清單：`device_id`、`online`、`username`、`since`、`last_seen`、`firmware`、`battery` |
+| `GET /chair/status?device_id=` | 某張椅子的狀態（需登入）：`device_id`、`online`、`active`、`mine`、`username`、`since`、`calibrated`、`battery`（不帶參數＝目前唯一那張實體椅子）。別人坐時 `username`＝「（其他使用者）」、`since`＝null、`calibrated`＝false |
+| `GET /chairs` | 所有椅子清單（不需登入）：`device_id`、`online`、`active`、`mine`、`username`、`since`、`last_seen`、`firmware`、`battery`。只有自己坐的椅子回傳自己的帳號與入座時間；別人坐的 `username`＝「（其他使用者）」、`since`＝null |
 
 `online`：以椅子自己回報的連線狀態為準（韌體 2.0），斷電或斷網約 20～25 秒後變成 `false`。椅子沒人坐時 30 秒才送一筆資料，`last_seen` 舊一點是正常的，請以 `online` 判斷。
 

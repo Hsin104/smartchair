@@ -195,12 +195,12 @@ def main():
         return
 
     base = args.base_url.rstrip('/')
-    status = requests.get(f'{base}/api/chair/status', timeout=10).json()
+    token = get_token(base)
+    status = requests.get(f'{base}/api/chair/status', headers={'Authorization': f'Token {token}'},
+                          timeout=10).json()   # 12/07 起需要登入
     if status.get('active'):
         sys.exit(f'中止：{status["username"]} 正在使用椅子，posture 壓測資料會寫進該使用者名下。'
                  f'請先 checkout 再測。')
-
-    token = get_token(base)
     levels = [1] if args.fixed else [int(c) for c in args.concurrency.split(',')]
     results = {}
     for ep in args.endpoints.split(','):
