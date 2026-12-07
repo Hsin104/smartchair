@@ -119,7 +119,6 @@ class _SettingPageState extends State<SettingPage> {
   Future<void> _loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
     final savedChairId = await ApiService.getSavedChairId();
-    debugPrint('[Setting] Loading settings for scope=$_userScope');
     final savedDisplayName = prefs.getString(_key('displayName'));
     final savedAvatarIndex = prefs.getInt(_key('avatarIndex'));
     String? heightText;
@@ -160,9 +159,6 @@ class _SettingPageState extends State<SettingPage> {
             profileAvatarUrl != 'null') {
           avatarUrl = profileAvatarUrl;
         }
-        debugPrint(
-          '[Setting] Loaded backend profile: height=$heightText, weight=$weightText, displayName=$displayNameText',
-        );
       }
     }
 
@@ -285,9 +281,6 @@ class _SettingPageState extends State<SettingPage> {
     await prefs.setString(_key('weight'), weightStr);
     await prefs.setString(_key('displayName'), displayNameStr);
     await prefs.setInt(_key('avatarIndex'), _avatarIndex);
-    debugPrint(
-      '[Setting] Saved locally for scope=$_userScope: displayName=$displayNameStr, avatarIndex=$_avatarIndex, height=$heightStr, weight=$weightStr',
-    );
 
     if (widget.isLoggedIn) {
       try {
@@ -297,11 +290,8 @@ class _SettingPageState extends State<SettingPage> {
         if (height != null) updates['height'] = height;
         if (weight != null) updates['weight'] = weight;
 
-        final ok = await ApiService.updateMe(updates);
-        debugPrint('[Setting] updateMe ok=$ok, updates=$updates');
-        return ok;
-      } catch (e) {
-        debugPrint('[Setting] updateMe error: $e');
+        return await ApiService.updateMe(updates);
+      } catch (_) {
         return false;
       }
     }

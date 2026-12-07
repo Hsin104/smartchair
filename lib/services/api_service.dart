@@ -720,6 +720,7 @@ class ApiService {
 
   static Future<Map<String, dynamic>?> getWellnessGarden() async {
     try {
+      if (!await isLoggedIn()) return null;
       final response = await http
           .get(
             _buildApiUri('wellness/garden'),
@@ -808,7 +809,7 @@ class ApiService {
                 path,
                 queryParameters: {
                   'limit': '$limit',
-                  if (kind != null) 'kind': kind,
+                  'kind': ?kind,
                 },
               ),
               headers: await _headers(auth: true),

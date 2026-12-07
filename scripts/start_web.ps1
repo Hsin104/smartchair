@@ -33,12 +33,13 @@ if ($FixedPort -ne 0) {
   Write-Host "Ensuring fixed web port $FixedPort is free..."
   $conn = Get-NetTCPConnection -LocalPort $FixedPort -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($conn) {
-    $pid = $conn.OwningProcess
+    # $PID 是 PowerShell 的唯讀變數，這裡另存占用連接埠的程序 ID。
+    $portOwnerId = $conn.OwningProcess
     try {
-      Write-Host "Killing process $pid occupying port $FixedPort..."
-      Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue
+      Write-Host "Killing process $portOwnerId occupying port $FixedPort..."
+      Stop-Process -Id $portOwnerId -Force -ErrorAction Stop
     } catch {
-      Write-Warning "Unable to kill process $pid. You may need to free port $FixedPort manually."
+      Write-Warning "Unable to kill process $portOwnerId. You may need to free port $FixedPort manually."
     }
     Start-Sleep -Milliseconds 300
   }

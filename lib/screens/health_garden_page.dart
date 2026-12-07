@@ -46,8 +46,6 @@ class _HealthGardenPageState extends State<HealthGardenPage>
     if (mounted) setState(() {});
   }
 
-  WellnessTask get _recommendedTask => widget.controller.tasks.first;
-
   Future<void> _complete(WellnessTask task) async {
     final feedback = await showModalBottomSheet<String>(
       context: context,
@@ -105,6 +103,7 @@ class _HealthGardenPageState extends State<HealthGardenPage>
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
+    final tasks = controller.tasks;
     return Scaffold(
       backgroundColor: const Color(0xFFF4F8F3),
       body: SafeArea(
@@ -113,14 +112,18 @@ class _HealthGardenPageState extends State<HealthGardenPage>
           children: [
             _gardenHeader(controller),
             const SizedBox(height: 14),
-            _recommendedCard(_recommendedTask),
+            if (tasks.isNotEmpty) _recommendedCard(tasks.first),
             const SizedBox(height: 18),
             const Text(
               '每日任務',
               style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
             ),
             const SizedBox(height: 10),
-            ...controller.tasks.map(_taskCard),
+            // AI 建議可能涵蓋所有候選任務，這時顯示空狀態。
+            if (tasks.isEmpty)
+              const Text('目前沒有其他每日任務。')
+            else
+              ...tasks.map(_taskCard),
             const SizedBox(height: 8),
             const Text(
               '完成紀錄',

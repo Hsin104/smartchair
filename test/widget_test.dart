@@ -19,6 +19,7 @@ void main() {
   testWidgets('App shell renders', (WidgetTester tester) async {
     await tester.pumpWidget(const SmartChairApp());
     expect(find.text('智慧座椅'), findsOneWidget);
+    expect(find.text('WEB'), findsOneWidget);
   });
 
   test('register duplicate username message is reported clearly', () {
@@ -27,7 +28,7 @@ void main() {
         isRegisterMode: true,
         usernameExists: true,
       ),
-      '此帳號已存在',
+      '此使用者名稱已存在',
     );
   });
 

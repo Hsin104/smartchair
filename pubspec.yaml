@@ -28,6 +28,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/chair.png
+    - assets/fonts/times.ttf
+    - assets/fonts/timesbd.ttf
   fonts:
     - family: SmartChairKai
       fonts:

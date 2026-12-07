@@ -23,6 +23,7 @@ class ChairSyncController extends ChangeNotifier {
 
   Timer? _syncTimer;
   Timer? _todayTimer;
+  int _syncGeneration = 0;
   double sittingMinutes = 0;
   List<Map<String, dynamic>> todayPostures = [];
 
@@ -87,15 +88,13 @@ class ChairSyncController extends ChangeNotifier {
 
   @override
   void dispose() {
-    _syncTimer?.cancel();
-    _todayTimer?.cancel();
+    stopAutoSync();
     super.dispose();
   }
 
-  /// Start periodic background sync with backend to keep UI consistent with server
+  /// 定時同步最新姿勢與通知，並以較低頻率更新當日統計。
   void startAutoSync({Duration interval = const Duration(seconds: 5)}) {
-    _syncTimer?.cancel();
-    _todayTimer?.cancel();
+    stopAutoSync();
     _syncTimer = Timer.periodic(interval, (_) async {
       await _pullFromServer();
     });
@@ -103,7 +102,7 @@ class ChairSyncController extends ChangeNotifier {
       const Duration(seconds: 45),
       (_) async => _pullPostureToday(),
     );
-    // do an immediate pull
+    // 首次進入時立即取資料，畫面無須等到第一個同步週期。
     _pullFromServer();
     _pullPostureToday();
   }
@@ -113,6 +112,8 @@ class ChairSyncController extends ChangeNotifier {
   }
 
   void stopAutoSync() {
+    // 取消計時器後，忽略已送出但尚未回來的同步結果。
+    _syncGeneration++;
     _syncTimer?.cancel();
     _syncTimer = null;
     _todayTimer?.cancel();
@@ -120,8 +121,9 @@ class ChairSyncController extends ChangeNotifier {
   }
 
   Future<void> _pullPostureToday() async {
+    final generation = _syncGeneration;
     final data = await ApiService.getPostureToday();
-    if (data == null) return;
+    if (generation != _syncGeneration || data == null) return;
     final postures = data['postures'];
     sittingMinutes = (data['sitting_minutes'] as num?)?.toDouble() ?? 0;
     todayPostures = postures is List
@@ -164,6 +166,7 @@ class ChairSyncController extends ChangeNotifier {
   }
 
   Future<void> _pullFromServer() async {
+    final generation = _syncGeneration;
     try {
       // Pull latest posture history and notification history
       final history = await ApiService.getPostureHistory(limit: 1);
@@ -171,6 +174,7 @@ class ChairSyncController extends ChangeNotifier {
         limit: 50,
       );
       final chairStatus = await ApiService.getChairStatus();
+      if (generation != _syncGeneration) return;
       if (chairStatus != null) {
         chairOnline = chairStatus['online'] == true;
         chairBattery = ChairBattery.fromJson(chairStatus['battery']);

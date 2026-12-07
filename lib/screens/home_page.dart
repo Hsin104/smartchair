@@ -10,6 +10,8 @@ import 'ai_advice_page.dart';
 import 'health_garden_page.dart';
 import '../state/wellness_controller.dart';
 
+const _chairImageAsset = 'assets/images/chair.png';
+
 class HomePage extends StatefulWidget {
   const HomePage({
     super.key,
@@ -86,13 +88,12 @@ class _HomePageState extends State<HomePage> {
         }
       });
 
-      if (loggedIn && !wasLoggedIn) {
-      } else if (!loggedIn && wasLoggedIn) {
-        widget.chairSyncController.stopSession();
+      if (!loggedIn && wasLoggedIn) {
         widget.chairSyncController.stopAutoSync();
+        widget.chairSyncController.stopSession();
       }
     }
-    if (refreshVersion == _authRefreshVersion) {
+    if (mounted && refreshVersion == _authRefreshVersion) {
       await widget.wellnessController.initialize(email);
     }
   }
@@ -223,7 +224,7 @@ class _HomePageState extends State<HomePage> {
                     children: [
                       Row(
                         children: [
-                          const _BrandBadge(showWebTag: true, compact: false),
+                          const _BrandBadge(),
                           const Spacer(),
                           IconButton(
                             tooltip: '個人設定',
@@ -242,8 +243,9 @@ class _HomePageState extends State<HomePage> {
                               );
                               if (!mounted ||
                                   !_isLoggedIn ||
-                                  previousChair != null)
+                                  previousChair != null) {
                                 return;
+                              }
                               final selectedChair =
                                   await ApiService.getSavedChairId();
                               if (mounted &&
@@ -439,7 +441,7 @@ class _AuthLandingPage extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     Image.asset(
-                      'assets/images/chair.png',
+                      _chairImageAsset,
                       width: double.infinity,
                       height: 180,
                       fit: BoxFit.contain,
@@ -448,11 +450,13 @@ class _AuthLandingPage extends StatelessWidget {
                     const SizedBox(height: 16),
                     const Row(
                       children: [
+                        // 左右欄等寬，讓標題對齊上方插圖的中心。
                         Expanded(child: SizedBox.shrink()),
                         _BrandTitle(),
                         Expanded(
                           child: Padding(
                             padding: EdgeInsets.only(left: 8),
+                            // 窄視窗只縮小 WEB 標籤，避免擠偏標題。
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
                               alignment: Alignment.centerLeft,
@@ -525,10 +529,7 @@ class _AuthLandingPage extends StatelessWidget {
 }
 
 class _BrandBadge extends StatelessWidget {
-  const _BrandBadge({required this.showWebTag, required this.compact});
-
-  final bool showWebTag;
-  final bool compact;
+  const _BrandBadge();
 
   @override
   Widget build(BuildContext context) {
@@ -536,18 +537,16 @@ class _BrandBadge extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Image.asset(
-          'assets/images/chair.png',
-          width: compact ? 32 : 40,
-          height: compact ? 32 : 40,
+          _chairImageAsset,
+          width: 40,
+          height: 40,
           fit: BoxFit.contain,
           excludeFromSemantics: true,
         ),
         const SizedBox(width: 10),
         const _BrandTitle(),
-        if (showWebTag) ...[
-          const SizedBox(width: 10),
-          const _WebTag(),
-        ],
+        const SizedBox(width: 10),
+        const _WebTag(),
       ],
     );
   }

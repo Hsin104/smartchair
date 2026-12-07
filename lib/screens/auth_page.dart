@@ -164,18 +164,8 @@ class _AuthPageState extends State<AuthPage> {
       _passwordServerError = '';
     });
 
-    if (_mode == AuthMode.login) {
-      final usernameExists = await ApiService.usernameExists(username);
-      if (!usernameExists) {
-        if (!mounted) return;
-        setState(() {
-          _usernameServerError = '無此使用者名稱，請去註冊';
-          _passwordServerError = '';
-          _isSubmitting = false;
-        });
-        return;
-      }
-    } else {
+    // 登入直接採用登入端點的結果，避免查詢逾時被誤判為帳號不存在。
+    if (_mode == AuthMode.register) {
       final usernameExists = await ApiService.usernameExists(username);
       if (usernameExists) {
         if (!mounted) return;
@@ -227,6 +217,11 @@ class _AuthPageState extends State<AuthPage> {
               ? '密碼錯誤'
               : '';
         });
+        if (authError == _LoginErrorKind.unknown) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(result.message)),
+          );
+        }
       } else if ((result.errorCode?.toUpperCase() ?? '') == 'ACCOUNT_EXISTS') {
         setState(() {
           _usernameServerError = AuthPage.usernameValidationMessage(

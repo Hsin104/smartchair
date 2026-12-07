@@ -59,6 +59,7 @@ class WellnessController extends ChangeNotifier {
   ];
 
   String _scope = 'guest';
+  int _scopeVersion = 0;
   int points = 0;
   int streak = 0;
   String? activeTaskId;
@@ -70,14 +71,10 @@ class WellnessController extends ChangeNotifier {
   List<WellnessTask> get tasks {
     final source = _dailyTasks.isEmpty ? _baseTasks : _dailyTasks;
     final selected = <WellnessTask>[];
-    for (final task in source) {
-      if (!_conflictsWithAiAdvice(task)) selected.add(task);
-      if (selected.length == 6) return List.unmodifiable(selected);
-    }
-
-    for (final task in _baseTasks) {
-      if (!_conflictsWithAiAdvice(task) &&
-          !selected.any((item) => item.id == task.id)) {
+    // 優先採用後端任務，再用內建任務補足，並依任務 ID 去重。
+    final selectedIds = <String>{};
+    for (final task in [...source, ..._baseTasks]) {
+      if (!_conflictsWithAiAdvice(task) && selectedIds.add(task.id)) {
         selected.add(task);
       }
       if (selected.length == 6) break;
@@ -141,9 +138,22 @@ class WellnessController extends ChangeNotifier {
 
   Future<void> initialize(String? userScope) async {
     final nextScope = userScope?.trim().toLowerCase();
-    _scope = nextScope == null || nextScope.isEmpty ? 'guest' : nextScope;
+    final scope = nextScope == null || nextScope.isEmpty ? 'guest' : nextScope;
+    final version = ++_scopeVersion;
+    if (_scope != scope) {
+      // 切換使用者時先清掉舊資料，並忽略上一個帳號的非同步結果。
+      _scope = scope;
+      points = 0;
+      streak = 0;
+      activeTaskId = null;
+      latestFeedback = null;
+      records.clear();
+      _dailyTasks = const [];
+      _aiAdviceTaskKeys.clear();
+    }
 
     final prefs = await SharedPreferences.getInstance();
+    if (version != _scopeVersion) return;
     // 登入後先讀取本機快取，避免畫面短暫顯示為零進度。
     points = prefs.getInt(_key('points')) ?? points;
     streak = prefs.getInt(_key('streak')) ?? streak;
@@ -157,11 +167,20 @@ class WellnessController extends ChangeNotifier {
       ..addAll(_decodeRecords(prefs.getString(_key('records'))));
     _recalculateStreak();
     await _loadDailyTasks();
+    if (version != _scopeVersion) return;
     await _loadWellnessHistory();
+    if (version != _scopeVersion) return;
     final garden = await ApiService.getWellnessGarden();
+    if (version != _scopeVersion) return;
     if (garden != null) _applyGarden(garden);
     await _persist();
-    notifyListeners();
+    if (version == _scopeVersion) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _scopeVersion++;
+    super.dispose();
   }
 
   void _applyGarden(Map<String, dynamic> garden) {
@@ -170,32 +189,41 @@ class WellnessController extends ChangeNotifier {
   }
 
   Future<void> refreshDailyTasks() async {
+    final version = _scopeVersion;
     await _loadDailyTasks(force: true);
-    notifyListeners();
+    if (version == _scopeVersion) notifyListeners();
   }
 
   Future<void> refreshHistory() async {
+    final version = _scopeVersion;
     final prefs = await SharedPreferences.getInstance();
+    if (version != _scopeVersion) return;
     records
       ..clear()
       ..addAll(_decodeRecords(prefs.getString(_key('records'))));
     await _loadWellnessHistory();
+    if (version != _scopeVersion) return;
     final garden = await ApiService.getWellnessGarden();
+    if (version != _scopeVersion) return;
     if (garden != null) _applyGarden(garden);
     _recalculateStreak();
     await _persist();
-    notifyListeners();
+    if (version == _scopeVersion) notifyListeners();
   }
 
   Future<void> refreshGarden() async {
+    final version = _scopeVersion;
     final garden = await ApiService.getWellnessGarden();
+    if (version != _scopeVersion) return;
     if (garden != null) _applyGarden(garden);
     await _persist();
-    notifyListeners();
+    if (version == _scopeVersion) notifyListeners();
   }
 
   Future<void> _loadDailyTasks({bool force = false}) async {
+    final version = _scopeVersion;
     final prefs = await SharedPreferences.getInstance();
+    if (version != _scopeVersion) return;
     final today = _dateKey(DateTime.now());
     if (!force && prefs.getString(_key('dailyTasksDate')) == today) {
       final cached = prefs.getString(_key('dailyTasks'));
@@ -211,23 +239,26 @@ class WellnessController extends ChangeNotifier {
             if (_dailyTasks.isNotEmpty) return;
           }
         } on FormatException {
-          // Fetch a fresh plan when the cached value is invalid.
+          // 快取格式不正確時，重新向後端取得任務。
         }
       }
     }
 
     final exercises = await ApiService.getStretchPlan();
+    if (version != _scopeVersion) return;
     if (exercises.isEmpty) {
       _dailyTasks = _baseTasks.take(6).toList();
       return;
     }
 
     _dailyTasks = exercises.take(6).map(_taskFromExercise).toList();
-    await prefs.setString(
-      _key('dailyTasks'),
-      jsonEncode(exercises.take(6).toList()),
-    );
-    await prefs.setString(_key('dailyTasksDate'), today);
+    await Future.wait([
+      prefs.setString(
+        _key('dailyTasks'),
+        jsonEncode(exercises.take(6).toList()),
+      ),
+      prefs.setString(_key('dailyTasksDate'), today),
+    ]);
   }
 
   WellnessTask _taskFromExercise(Map<String, dynamic> exercise) {
@@ -258,8 +289,11 @@ class WellnessController extends ChangeNotifier {
   }
 
   Future<void> _loadWellnessHistory() async {
+    final version = _scopeVersion;
     if (!await ApiService.isLoggedIn()) return;
+    if (version != _scopeVersion) return;
     final history = await ApiService.getWellnessHistory();
+    if (version != _scopeVersion) return;
     for (final item in history) {
       final exerciseId = item['exercise_id']?.toString();
       final date = item['date']?.toString();
@@ -285,13 +319,15 @@ class WellnessController extends ChangeNotifier {
   }
 
   Future<void> acceptTask(WellnessTask task) async {
+    final version = _scopeVersion;
     activeTaskId = task.id;
     await _persist();
-    notifyListeners();
+    if (version == _scopeVersion) notifyListeners();
   }
 
   Future<bool> completeTask(WellnessTask task, {String feedback = '完成'}) async {
     if (isCompletedToday(task.id)) return false;
+    final version = _scopeVersion;
     Map<String, dynamic>? garden;
     if (task.exerciseId != null) {
       garden = await ApiService.completeWellnessTask(
@@ -299,7 +335,11 @@ class WellnessController extends ChangeNotifier {
         source: 'daily',
         feedback: feedback,
       );
-      if (garden == null) return false;
+      if (version != _scopeVersion ||
+          garden == null ||
+          isCompletedToday(task.id)) {
+        return false;
+      }
     }
 
     final today = _dateKey(DateTime.now());
@@ -324,6 +364,7 @@ class WellnessController extends ChangeNotifier {
     latestFeedback = feedback;
     if (task.exerciseId == null) _recalculateStreak();
     await _persist();
+    if (version != _scopeVersion) return false;
     notifyListeners();
     return true;
   }
@@ -359,14 +400,19 @@ class WellnessController extends ChangeNotifier {
   }
 
   Future<void> _persist() async {
+    final version = _scopeVersion;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_key('activeTaskId'), activeTaskId ?? '');
-    await prefs.setString(_key('latestFeedback'), latestFeedback ?? '');
-    await prefs.setInt(_key('points'), points);
-    await prefs.setInt(_key('streak'), streak);
-    await prefs.setString(
-      _key('records'),
-      jsonEncode(records.map((record) => record.toJson()).toList()),
-    );
+    if (version != _scopeVersion) return;
+    // 在同一個同步區段取出帳號鍵值與要寫入的資料。
+    await Future.wait([
+      prefs.setString(_key('activeTaskId'), activeTaskId ?? ''),
+      prefs.setString(_key('latestFeedback'), latestFeedback ?? ''),
+      prefs.setInt(_key('points'), points),
+      prefs.setInt(_key('streak'), streak),
+      prefs.setString(
+        _key('records'),
+        jsonEncode(records.map((record) => record.toJson()).toList()),
+      ),
+    ]);
   }
 }

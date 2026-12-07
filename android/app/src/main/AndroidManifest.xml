@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 正式版也需要連線讀取帳號、坐姿與椅子狀態。 -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="smart_chair_app"
         android:name="${applicationName}"
