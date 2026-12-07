@@ -43,7 +43,8 @@ NUMBER_RE = re.compile(r'\d+(?:\.\d+)?')
 LIST_NUMBER_RE = re.compile(r'^\s*[\(（]?\d+[\.\)、）]', re.MULTILINE)
 # 回覆最後由程式附加的「📚 參考資料：機構名稱」（physio_agent._present_sources），年份與文獻編號不是
 # 模型寫的內容，計分前先移除，避免被當成無出處的數字
-REFERENCES_LINE_RE = re.compile(r'^\s*📚\s*參考資料[：:].*$', re.MULTILINE)
+REFERENCES_LINE_RE = re.compile(r'^\s*(?:📚\s*參考資料[：:]|🌐\s*網路來源[：:]|🌐\s*本回覆部分內容來自網路搜尋).*$',
+                                re.MULTILINE)
 
 
 def _advice(run):

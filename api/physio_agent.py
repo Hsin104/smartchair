@@ -492,6 +492,9 @@ def _check_actions(response: str, steps: list) -> tuple[str, dict | None]:
 # 評測（eval/run_eval.py）計分時會略過這一行，因為年份與文獻編號不是回覆內容本身的數字。
 
 REFERENCES_PREFIX = '📚 參考資料：'
+# 用到網路搜尋時，回覆開頭加註、網址另列一行，讓使用者分得出哪些不是經過整理的知識庫內容（由程式判斷，不經過 LLM）
+WEB_NOTICE = '🌐 本回覆部分內容來自網路搜尋，未經知識庫審核，請斟酌參考。'
+WEB_REFERENCES_PREFIX = '🌐 網路來源：'
 _KB_DIR = settings.BASE_DIR / 'knowledge_base'
 _TXT_NAME_RE = re.compile(r'[A-Za-z0-9_\-]+\.txt')
 _CITE_STRIP_RE = re.compile(r'[ \t]*' + _CITE_RE.pattern)
@@ -517,13 +520,24 @@ def _kb_institutions(filename: str) -> list:
     return _source_cache[filename]
 
 
-def _present_sources(response: str) -> str:
-    """把回覆中的檔名出處移除，改在文末列一行參考資料（機構名稱，網路來源列網址）。拒答不處理。"""
+def _used_web(steps: list) -> bool:
+    """這次回答的 web_search 是否真的回傳了網頁內容（被擋下、失敗、查無結果都不算）。"""
+    return any(s.get('action') == 'web_search' and '【網路搜尋結果｜' in str(s.get('observation')) for s in steps)
+
+
+def _present_sources(response: str, used_web: bool = False) -> str:
+    """
+    把回覆中的檔名出處移除，改在文末列參考資料：知識庫列機構名稱（📚），網路來源另列網址（🌐）。
+    used_web 時回覆開頭加註「部分內容來自網路搜尋」。拒答不處理。
+    """
     if _is_refusal(response):
         return response
-    urls = [u for c in _CITE_RE.findall(response) for u in _URL_RE.findall(c)]
+    urls = []
+    for u in (u for c in _CITE_RE.findall(response) for u in _URL_RE.findall(c)):
+        if u not in urls:
+            urls.append(u)
     refs = []
-    for names in [_kb_institutions(f) for f in _TXT_NAME_RE.findall(response)] + [[u] for u in urls]:
+    for names in [_kb_institutions(f) for f in _TXT_NAME_RE.findall(response)]:
         for name in names:
             if name not in refs:
                 refs.append(name)
@@ -532,8 +546,12 @@ def _present_sources(response: str) -> str:
     text = _TXT_PAREN_RE.sub('', text)
     text = _TXT_PHRASE_RE.sub('根據文獻', text)
     text = _TXT_NAME_RE.sub('相關文獻', text)
-    if refs:
-        text = text.rstrip() + f'\n\n{REFERENCES_PREFIX}' + '、'.join(refs)
+    tail = ([REFERENCES_PREFIX + '、'.join(refs)] if refs else []) + \
+           ([WEB_REFERENCES_PREFIX + '、'.join(urls)] if urls else [])
+    if tail:
+        text = text.rstrip() + '\n\n' + '\n'.join(tail)
+    if used_web or urls:
+        text = f'{WEB_NOTICE}\n\n{text.lstrip()}'
     return text
 
 
@@ -609,7 +627,7 @@ async def get_advice_async(posture: str = '', user_id: int = 0, user_message: st
         logger.info(f'[PhysioAgent] Token 用量：{_usage_step(usage)["observation"]}')
         output, check_step = _check_actions(output.strip(), steps)
         extra = [check_step] if check_step else []
-        return (_present_sources(_validate_response(output, _settings_only(steps))),
+        return (_present_sources(_validate_response(output, _settings_only(steps)), _used_web(steps)),
                 steps + extra + [_usage_step(usage)])
     except asyncio.TimeoutError as e:
         logger.error(f'[PhysioAgent] OpenAI 請求逾時（{_LLM_TIMEOUT_SECONDS}秒）')

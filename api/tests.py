@@ -215,9 +215,29 @@ class PresentSourcesTests(SimpleTestCase):
         last = out.rstrip().split('\n')[-1]
         self.assertEqual(last, pa.REFERENCES_PREFIX + 'OSHA、CCOHS、Sensors（Odesola 2024）')
 
-    def test_web_source_lists_url(self):
-        out = pa._present_sources('✅ 立即改善\n1. 起身走動（出處：https://www.who.int/x）')
-        self.assertTrue(out.endswith(pa.REFERENCES_PREFIX + 'https://www.who.int/x'))
+    def test_web_source_listed_separately_with_notice(self):
+        out = pa._present_sources('✅ 立即改善\n1. 起身走動（出處：https://www.who.int/x）\n'
+                                  '2. 調整腰靠（出處：chair_adjustment.txt）')
+        lines = out.rstrip().split('\n')
+        self.assertEqual(lines[0], pa.WEB_NOTICE)
+        self.assertEqual(lines[-1], pa.WEB_REFERENCES_PREFIX + 'https://www.who.int/x')
+        self.assertTrue(lines[-2].startswith(pa.REFERENCES_PREFIX))
+        self.assertNotIn('https', lines[-2])
+
+    def test_web_used_without_url_still_noticed(self):
+        out = pa._present_sources('⚠️ 問題分析\n建議定時起身。', used_web=True)
+        self.assertTrue(out.startswith(pa.WEB_NOTICE))
+        self.assertNotIn(pa.WEB_REFERENCES_PREFIX, out)
+
+    def test_knowledge_base_only_has_no_web_notice(self):
+        self.assertNotIn('🌐', pa._present_sources(self.REPLY))
+
+    def test_used_web_ignores_blocked_or_failed_search(self):
+        ok = {'action': 'web_search', 'observation': '【網路搜尋結果｜僅可作為知識庫的補充說明】…'}
+        blocked = {'action': 'web_search', 'observation': '錯誤：必須先呼叫 search_knowledge_base'}
+        failed = {'action': 'web_search', 'observation': '【網路搜尋失敗：timeout】'}
+        self.assertTrue(pa._used_web([blocked, ok]))
+        self.assertFalse(pa._used_web([blocked, failed]))
 
     def test_refusal_untouched(self):
         refusal = '根據目前知識庫，我無法回答此問題，建議諮詢醫師。'
