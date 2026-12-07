@@ -171,7 +171,7 @@
 | status | App 要做什麼 |
 |---|---|
 | `queued`、`running` | 繼續等，顯示「AI 分析中…」 |
-| `done` | 讀 `posture_display`、`advice`、`recommended_exercises`（伸展動作＋影片），停止查詢 |
+| `done` | 讀 `posture_display`、`advice`、`recommended_exercises`（伸展動作＋影片；AI 拒答時為空陣列，不要顯示影片區），停止查詢 |
 | `failed` | 顯示 `error`（中文），停止查詢 |
 
 - 通常 6～25 秒完成，網路慢時較久；後端最多等 150 秒就會變成 done 或 failed；**查詢 180 秒還沒結果就可以停止**

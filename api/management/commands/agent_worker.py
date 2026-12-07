@@ -37,8 +37,7 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from api.models import AgentJob, AgentLog
-from api.physio_agent import AGENT_JOB_TIMEOUT_SECONDS, POSTURE_DISPLAY, get_advice_async
-from api.stretch import recommend_exercises
+from api.physio_agent import AGENT_JOB_TIMEOUT_SECONDS, POSTURE_DISPLAY, exercises_for_reply, get_advice_async
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +96,7 @@ def _finish(job: AgentJob, advice: str = '', steps=None, error: str = ''):
         'posture_display':       POSTURE_DISPLAY.get(job.posture, job.posture),
         'advice':                advice,
         'steps':                 steps or [],
-        'recommended_exercises': recommend_exercises(job.posture),
+        'recommended_exercises': exercises_for_reply(job.posture, advice),
     }
     AgentJob.objects.filter(id=job.id).update(
         status=AgentJob.STATUS_DONE, result=result, finished_at=timezone.now(),

@@ -258,7 +258,8 @@ def _get_posture_history_sync(user_id: int) -> str:
     # ── 最近 5 筆坐姿紀錄（趨勢判斷）──
     recent = PostureRecord.objects.filter(user_id=user_id).order_by('-timestamp')[:5]
     if recent.exists():
-        lines = [f'- {r.timestamp.strftime("%H:%M")} → {r.posture}' for r in recent]
+        # 資料庫存 UTC，要先轉成台北時間（settings.TIME_ZONE）再顯示，否則 20:08 會顯示成 12:08
+        lines = [f'- {timezone.localtime(r.timestamp).strftime("%m/%d %H:%M")} → {r.posture}' for r in recent]
         parts.append('最近 5 筆坐姿紀錄：\n' + '\n'.join(lines))
     else:
         parts.append('沒有近期坐姿紀錄。')

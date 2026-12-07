@@ -33,7 +33,7 @@ from .schemas import (
     FORGOT_PASSWORD_REQUEST_SCHEMA, FORGOT_PASSWORD_VERIFY_SCHEMA,
     AVATAR_SCHEMA, MOTOR_TRIGGER_SCHEMA, validate_request,
 )
-from .physio_agent import get_advice, POSTURE_DISPLAY
+from .physio_agent import exercises_for_reply, get_advice, POSTURE_DISPLAY
 from .mqtt_publisher import publish_motor_command
 from .motor_constants import MOTOR_MAP
 from .chairs import active_session, battery_json, chair_for_device, is_online, motor_topic, user_session
@@ -774,7 +774,7 @@ def agent_advice(request):
     steps 是完整 ReAct 逐步紀錄（Thought/Action/Observation），給前端展示 Agent
     決策過程用，不是黑盒子產出最終文字而已。
 
-    recommended_exercises 是依 posture 直接查表（stretch_video_map.json）附加的
+    recommended_exercises 是依 posture 直接查表（stretch_video_map.json）附加的（拒答時為空陣列）
     伸展動作＋YouTube 連結，不經過 LLM——Agent 的文字建議本身不知道這份資料，
     也不會在回覆裡引用影片連結，避免 LLM 複述連結時打錯字，也不用多一輪
     LLM 呼叫拖慢回應速度。
@@ -817,7 +817,7 @@ def agent_advice(request):
         'posture_display':       POSTURE_DISPLAY.get(posture, posture),
         'advice':                advice,
         'steps':                 steps,
-        'recommended_exercises': _recommend_exercises(posture),
+        'recommended_exercises': exercises_for_reply(posture, advice),
     })
 
 

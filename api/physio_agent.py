@@ -157,6 +157,12 @@ def _is_refusal(response: str) -> bool:
     return '無法回答' in response and '知識庫' in response
 
 
+def exercises_for_reply(posture: str, advice: str) -> list:
+    """回覆附帶的伸展動作卡片：依坐姿查表；拒答（含範疇判斷失敗的保守訊息）時不附，避免「無法回答」底下又推薦動作。"""
+    from .stretch import recommend_exercises
+    return [] if _is_refusal(advice) else recommend_exercises(posture)
+
+
 # ── Token 用量 ─────────────────────────────────────────────────────────────────
 # 教授提供的金鑰有每月預算（11/15 被評測用到見底），所以每次 LLM 呼叫都記下實際用量，
 # 最後彙整成一個 token_usage 步驟存進 AgentLog.steps，之後報告用實測數字而不是估算。
@@ -296,6 +302,8 @@ scope = "in"（其餘皆是），例如：
 - 問如何「預防」某種職業傷害（例如怎麼放手腕才不會受傷）
 - 問某個與上述主題有關的數據、研究或說法是否正確
 - 只是描述自己的習慣或狀況，沒有提出上述 "out" 類別的問題
+- 要求調整或恢復智慧椅的提醒設定（例如久坐提醒改成幾分鐘、壞坐姿多久才震動、提醒靈敏度、恢復預設），
+  這類請求由 Agent 的設定工具處理，不需要知識庫內容
 
 不確定時判為 "in"。"""
 
