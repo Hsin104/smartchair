@@ -43,6 +43,6 @@ langchain-community
 faiss-cpu
 
 # Physio Agent MCP 化 + ReAct 迴圈（第四階段）
-mcp
-langchain-mcp-adapters
+mcp==1.30.0
+langchain-mcp-adapters==0.3.2
 tavily-python
