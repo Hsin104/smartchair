@@ -4,6 +4,7 @@
 3. get_posture_history 顯示 UTC 時間（20:08 顯示成 12:08）→ 轉成台北時間
 """
 
+import asyncio
 from datetime import datetime, timezone as dt_timezone
 from unittest import mock
 
@@ -21,6 +22,46 @@ class ScopePromptTests(TestCase):
         in_part = pa._SCOPE_PROMPT.split('scope = "in"')[1]
         self.assertIn('提醒設定', in_part)
         self.assertIn('久坐提醒', in_part)
+
+
+class SettingRequestTests(TestCase):
+    """明確的調整設定請求由程式判斷為可回答，不交給範疇判斷 LLM（12/07 正式環境 LLM 兩次判 out）。"""
+
+    def test_setting_requests(self):
+        for msg in ['請把久坐提醒改成 25 分鐘', '把提醒恢復預設', '震動靈敏度調低一點', '壞坐姿 20 秒再震動提醒我']:
+            self.assertTrue(pa._is_setting_request(msg), msg)
+
+    def test_not_setting_requests(self):
+        for msg in ['我脖子很痠，該怎麼辦？', '推薦我買哪個牌子的人體工學椅？',
+                    '久坐提醒改成 25 分鐘，另外我該吃止痛藥嗎', '震動很煩',
+                    '我最近每天坐十個小時，肩膀很痠也常常頭痛，請問久坐提醒可以改成二十分鐘嗎？順便告訴我怎麼伸展']:
+            self.assertFalse(pa._is_setting_request(msg), msg)
+
+    def _answer(self, msg):
+        calls = {}
+
+        async def fake_react(question, api_key, usage, user_id=0, allow_profile=False):
+            calls['allow_profile'] = allow_profile
+            return '已調整', []
+        with mock.patch.object(pa, '_classify_scope', side_effect=AssertionError('不應呼叫 LLM 分類')) as scope, \
+                mock.patch.object(pa, '_run_react', side_effect=fake_react):
+            output, steps = asyncio.run(pa._answer('q', msg, 'k', {}, 1))
+        return output, steps, calls, scope
+
+    def test_setting_request_skips_llm_scope(self):
+        output, steps, calls, scope = self._answer('請把久坐提醒改成 25 分鐘')
+        scope.assert_not_called()
+        self.assertEqual(output, '已調整')
+        self.assertTrue(steps[0]['observation'].startswith('in｜設定請求｜規則判斷'))
+        self.assertTrue(calls['allow_profile'])
+
+    def test_other_question_still_uses_llm_scope(self):
+        async def fake_scope(*a, **k):
+            return {'scope': 'out', 'category': '品牌', 'reason': 'x'}
+        with mock.patch.object(pa, '_classify_scope', side_effect=fake_scope) as scope:
+            output, steps = asyncio.run(pa._answer('q', '推薦我買哪個牌子的人體工學椅？', 'k', {}, 1))
+        scope.assert_called_once()
+        self.assertEqual(output, pa.REFUSAL_SENTENCE)
 
 
 class ExercisesForReplyTests(TestCase):

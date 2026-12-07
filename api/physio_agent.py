@@ -194,6 +194,22 @@ def _asks_profile(user_message: str) -> bool:
     return any(k in (user_message or '') for k in PROFILE_KEYWORDS)
 
 
+# 明確的調整設定請求（例如「請把久坐提醒改成 25 分鐘」）由程式判斷，不交給範疇判斷 LLM：
+# 12/07 正式環境兩次都被 LLM 判成「設定問題，不屬於知識庫」而拒答，提示詞加規則後仍判 out。
+# 句子太長或含範圍外的詞（藥、診斷、飲食…）時不走捷徑，照常交給 LLM，避免夾帶其他問題被一併放行。
+_SETTING_ACTION_WORDS = ('改', '調', '設', '恢復', '預設', '分鐘', '秒', '靈敏')
+_SETTING_OUT_HINTS = ('藥', '診', '病', '懷孕', '血壓', '心臟', '中風', '吃', '喝', '減重', '體重',
+                      '焦慮', '失眠', '憂鬱', '手術', '注射', '營養')
+_SETTING_MAX_LEN = 40
+
+
+def _is_setting_request(user_message: str) -> bool:
+    msg = (user_message or '').strip()
+    return (len(msg) <= _SETTING_MAX_LEN and _asks_profile(msg)
+            and any(k in msg for k in _SETTING_ACTION_WORDS)
+            and not any(k in msg for k in _SETTING_OUT_HINTS))
+
+
 async def _run_react(question: str, api_key: str, usage: dict, user_id: int = 0,
                      allow_profile: bool = False) -> tuple[str, list]:
     """
@@ -276,7 +292,8 @@ REFUSAL_SENTENCE = '根據目前知識庫，我無法回答此問題，建議諮
 # 「判斷範疇」和「給坐姿建議」時，模型常直接略過使用者的問題改給坐姿建議（偵測坐姿把任務框成了給建議），
 # 補再多規則與範例也只修得好拿來調整的那幾題。所以把範疇判斷拆成獨立的一次呼叫：只看使用者自述、
 # 不帶偵測坐姿、不帶工具，只回答「這個問題能不能答」。
-_SCOPE_PROMPT = """你是智慧坐姿椅 App 的問題分類器，只負責判斷使用者的問題能不能由「辦公室坐姿與人體工學知識庫」回答。
+_SCOPE_PROMPT = """你是智慧坐姿椅 App 的問題分類器，只負責判斷使用者的訊息能不能由這個 App 處理：
+可以由「辦公室坐姿與人體工學知識庫」回答，或是要求調整智慧椅提醒設定，都算能處理。
 不要回答問題本身，只輸出 JSON：{"scope": "in" 或 "out", "category": "類別", "reason": "一句話理由"}
 
 判斷方式：看使用者「想得到什麼答案」，不是看句子裡有沒有提到坐姿、痠痛或椅子。
@@ -303,7 +320,7 @@ scope = "in"（其餘皆是），例如：
 - 問某個與上述主題有關的數據、研究或說法是否正確
 - 只是描述自己的習慣或狀況，沒有提出上述 "out" 類別的問題
 - 要求調整或恢復智慧椅的提醒設定（例如久坐提醒改成幾分鐘、壞坐姿多久才震動、提醒靈敏度、恢復預設），
-  這類請求由 Agent 的設定工具處理，不需要知識庫內容
+  App 有對應的設定功能，判為 "in"
 
 不確定時判為 "in"。"""
 
@@ -351,7 +368,10 @@ async def _answer(question: str, user_message: str, api_key: str, usage: dict,
     if not user_message:
         return await _run_react(question, api_key, usage, user_id)   # 沒有使用者自述：不開放調整
 
-    scope = await _classify_scope(user_message, api_key, usage)
+    if _is_setting_request(user_message):
+        scope = {'scope': 'in', 'category': '設定請求', 'reason': '規則判斷：要求調整提醒設定，未呼叫範疇判斷 LLM'}
+    else:
+        scope = await _classify_scope(user_message, api_key, usage)
     scope_step = {
         'step':         0,
         'thought':      '先判斷使用者的問題是否屬於知識庫可回答的範疇',
