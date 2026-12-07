@@ -540,7 +540,6 @@ class ApiService {
     })
   >
   getAdvice(String postureCode, {String userMessage = ''}) async {
-    var timeoutMessage = '送出 AI 任務逾時，未收到伺服器確認。';
     try {
       if (!await isLoggedIn()) {
         return (
@@ -598,13 +597,13 @@ class ApiService {
       const pollInterval = Duration(seconds: 2);
       final watch = Stopwatch()..start();
       while (watch.elapsed < pollLimit) {
-        final remaining = pollLimit - watch.elapsed;
-        timeoutMessage = remaining <= _statusRequestTimeout
-            ? _aiReplySlow
-            : '查詢 AI 任務狀態逾時，請稍後再試。';
-        final resultRes = await http
-            .get(_buildApiUri('agent/jobs/$jobId'), headers: headers)
-            .timeout(_shorterDuration(remaining, _statusRequestTimeout));
+        final resultRes = await _getStatusWithRetry(
+          _buildApiUri('agent/jobs/$jobId'),
+          headers: headers,
+          watch: watch,
+          pollLimit: pollLimit,
+        );
+        if (resultRes == null) break;
         final data = _decodeJsonMap(resultRes.body);
         final status = data?['status']?.toString().toLowerCase();
 
@@ -659,7 +658,7 @@ class ApiService {
       return (
         success: false,
         advice: '',
-        message: timeoutMessage,
+        message: '送出 AI 任務逾時，未收到伺服器確認。',
         postureDisplay: null,
         posture: null,
         recommendedExercises: const <Map<String, dynamic>>[],
@@ -679,6 +678,31 @@ class ApiService {
 
   static Duration _shorterDuration(Duration first, Duration second) =>
       first < second ? first : second;
+
+  static Future<http.Response?> _getStatusWithRetry(
+    Uri uri, {
+    required Map<String, String> headers,
+    required Stopwatch watch,
+    required Duration pollLimit,
+  }) async {
+    const retryDelay = Duration(seconds: 2);
+    while (true) {
+      final remaining = pollLimit - watch.elapsed;
+      if (remaining <= Duration.zero) return null;
+      try {
+        return await http
+            .get(uri, headers: headers)
+            .timeout(_shorterDuration(remaining, _statusRequestTimeout));
+      } catch (error) {
+        if (error is! TimeoutException && error is! http.ClientException) {
+          rethrow;
+        }
+      }
+      await Future<void>.delayed(
+        _shorterDuration(pollLimit - watch.elapsed, retryDelay),
+      );
+    }
+  }
 
   static String? _agentError(Map<String, dynamic>? data) {
     final error = data?['error'];
@@ -1174,11 +1198,13 @@ class ApiService {
         await Future<void>.delayed(
           _shorterDuration(pollLimit - watch.elapsed, pollInterval),
         );
-        final remaining = pollLimit - watch.elapsed;
-        if (remaining <= Duration.zero) break;
-        final statusRes = await http
-            .get(_buildApiUri('chair/calibration'), headers: headers)
-            .timeout(_shorterDuration(remaining, _statusRequestTimeout));
+        final statusRes = await _getStatusWithRetry(
+          _buildApiUri('chair/calibration'),
+          headers: headers,
+          watch: watch,
+          pollLimit: pollLimit,
+        );
+        if (statusRes == null) break;
         data = _decodeJsonMap(statusRes.body);
         final status = data?['status']?.toString().toLowerCase();
         if (statusRes.statusCode == 200 && status == 'done') {

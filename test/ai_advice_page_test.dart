@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -20,7 +21,7 @@ void main() {
     'youtube_url': 'https://www.youtube.com/watch?v=example',
   };
 
-  for (final scenario in ['normal', 'right', 'limit', 'failed']) {
+  for (final scenario in ['normal', 'right', 'limit', 'failed', 'retry']) {
     testWidgets('AI advice handles $scenario', (tester) async {
       SharedPreferences.setMockInitialValues({'auth_token': 'test-token'});
       final posture = scenario == 'right' ? 'right' : 'normal';
@@ -31,8 +32,11 @@ void main() {
       addTearDown(chair.dispose);
       addTearDown(wellness.dispose);
 
+      var submissions = 0;
+      var statusQueries = 0;
       final client = MockClient((request) async {
         if (request.method == 'POST') {
+          submissions++;
           expect(jsonDecode(request.body)['posture'], posture);
           return scenario == 'limit'
               ? _response(429, {
@@ -48,6 +52,13 @@ void main() {
           });
         }
         expect(request.url.path, endsWith('/agent/jobs/123'));
+        statusQueries++;
+        if (scenario == 'retry' && statusQueries == 1) {
+          throw TimeoutException('Status request timed out');
+        }
+        if (scenario == 'retry' && statusQueries == 2) {
+          throw http.ClientException('Connection interrupted');
+        }
         if (scenario == 'failed') {
           return _response(200, {
             'status': 'failed',
@@ -92,6 +103,10 @@ void main() {
           return;
         }
         expect(find.text(reference, findRichText: true), findsOneWidget);
+        if (scenario == 'retry') {
+          expect(submissions, 1);
+          expect(statusQueries, 3);
+        }
         expect(
           find.text('推薦伸展影片'),
           scenario == 'right' ? findsOneWidget : findsNothing,
