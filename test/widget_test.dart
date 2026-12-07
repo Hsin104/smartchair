@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:smart_chair_app/main.dart';
@@ -6,6 +10,32 @@ import 'package:smart_chair_app/screens/auth_page.dart';
 import 'package:smart_chair_app/services/api_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('login distinguishes network failures from missing accounts', () async {
+    SharedPreferences.setMockInitialValues({});
+
+    for (final error in [
+      http.ClientException('Failed to fetch'),
+      TimeoutException('Timed out'),
+    ]) {
+      final result = await http.runWithClient(
+        () => ApiService.login('alice', 'password'),
+        () => MockClient((_) async => throw error),
+      );
+      expect(result.errorCode, 'NETWORK_ERROR');
+      expect(result.message, '請確認網路連線後再試。');
+    }
+
+    final accountMissing = await http.runWithClient(
+      () => ApiService.login('alice', 'password'),
+      () => MockClient(
+        (_) async => http.Response('{"error_code":"USER_NOT_FOUND"}', 404),
+      ),
+    );
+    expect(accountMissing.errorCode, 'USER_NOT_FOUND');
+  });
+
   test('logout clears the saved chair selection', () async {
     SharedPreferences.setMockInitialValues({});
     await ApiService.saveChairId('chair-01');

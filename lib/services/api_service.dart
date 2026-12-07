@@ -345,7 +345,8 @@ class ApiService {
       final errorCode =
           _extractErrorCode(data) ??
           switch (res.statusCode) {
-            404 => 'USER_NOT_FOUND',
+            // 代理或離線頁也可能回傳 404，只有 API 的 JSON 回應才沿用帳號錯誤判斷。
+            404 when data != null => 'USER_NOT_FOUND',
             401 => 'INVALID_PASSWORD',
             _ => null,
           };
@@ -354,7 +355,7 @@ class ApiService {
         'INVALID_PASSWORD' => '密碼錯誤',
         _ => _extractMessage(
           data,
-          '伺服器回應 ${res.statusCode}，內容：${res.body.isNotEmpty ? res.body.substring(0, res.body.length > 120 ? 120 : res.body.length) : '空'}',
+          '登入服務回應異常（${res.statusCode}），請稍後再試。',
         ),
       };
       return (
@@ -363,14 +364,15 @@ class ApiService {
         email: null,
         errorCode: errorCode,
       );
-    } on TimeoutException {
-      return (
-        success: false,
-        message: '連線逾時，請確認 ngrok 與後端服務是否正常',
-        email: null,
-        errorCode: null,
-      );
     } catch (error) {
+      if (error is TimeoutException || error is http.ClientException) {
+        return (
+          success: false,
+          message: '請確認網路連線後再試。',
+          email: null,
+          errorCode: 'NETWORK_ERROR',
+        );
+      }
       return (
         success: false,
         message: '登入失敗：${error.toString()}',

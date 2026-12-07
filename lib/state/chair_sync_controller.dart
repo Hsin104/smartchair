@@ -175,20 +175,18 @@ class ChairSyncController extends ChangeNotifier {
       );
       final chairStatus = await ApiService.getChairStatus();
       if (generation != _syncGeneration) return;
+      chairOnline = chairStatus?['online'] == true;
       if (chairStatus != null) {
-        chairOnline = chairStatus['online'] == true;
         chairBattery = ChairBattery.fromJson(chairStatus['battery']);
       }
 
-      // Map server posture entries into controller format
-      if (history.isNotEmpty) {
-        postureHistory.clear();
-        _applyPosturePayload(history.first);
+      // 目前入座狀態只看連線中的椅子，歷史坐姿只保留在紀錄清單。
+      if (chairStatus == null || !chairOnline || _isExplicitlyEmpty(chairStatus)) {
+        _applyPosturePayload(const {'posture': 'empty'});
       } else {
-        if (chairStatus != null) {
-          _applyPosturePayload(chairStatus);
-        }
+        _applyPosturePayload({...chairStatus, ..._postureSource(chairStatus)});
       }
+      if (history.isNotEmpty) postureHistory.clear();
       for (final item in history) {
         final label =
             item['posture'] as String? ?? item['label'] as String? ?? '未知';
@@ -263,16 +261,19 @@ class ChairSyncController extends ChangeNotifier {
     return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
   }
 
-  void _applyPosturePayload(Map<String, dynamic> payload) {
-    final source = _postureSource(payload);
+  void _applyPosturePayload(Map<String, dynamic> source) {
     final code = _postureCodeFrom(source);
     final backendDisplay = source['posture_display']?.toString().trim();
-    final displayName = backendDisplay?.isNotEmpty == true
+    final displayName = code == 'empty'
+        ? ApiService.toDisplayName(code)
+        : code == 'occupied'
+        ? '有人入座'
+        : backendDisplay?.isNotEmpty == true
         ? backendDisplay!
         : code.isEmpty
         ? '等待同步'
         : ApiService.toDisplayName(code);
-    final score = ApiService.toScore(code);
+    final score = code == 'occupied' ? 0 : ApiService.toScore(code);
     final isSedentary =
         code == 'sedentary' ||
         displayName.contains('久坐') ||
@@ -284,13 +285,15 @@ class ChairSyncController extends ChangeNotifier {
     postureLabel = displayName;
     postureScore = score;
     isGoodPosture = code == 'normal' || displayName == '姿勢正常';
-    latestAdvice = _cleanAdviceText(
-      source['physio_advice']?.toString() ??
-          source['advice']?.toString() ??
-          (isGoodPosture ? '目前姿勢良好，請繼續維持。' : '請依照後端建議調整姿勢。'),
-    );
+    latestAdvice = code == 'empty' || code == 'occupied'
+        ? ''
+        : _cleanAdviceText(
+            source['physio_advice']?.toString() ??
+                source['advice']?.toString() ??
+                (isGoodPosture ? '目前姿勢良好，請繼續維持。' : '請依照後端建議調整姿勢。'),
+          );
 
-    if (displayName == '無人就坐') {
+    if (code == 'empty') {
       sessionOpenedAt = null;
       _lastPostureWasSedentary = false;
     } else if (code.isNotEmpty) {
@@ -316,10 +319,13 @@ class ChairSyncController extends ChangeNotifier {
     return payload;
   }
 
+  bool _isExplicitlyEmpty(Map<String, dynamic> payload) =>
+      (payload['occupied'] ?? payload['is_occupied'] ?? payload['active']) == false;
+
   String _postureCodeFrom(Map<String, dynamic> payload) {
     final occupied =
         payload['occupied'] ?? payload['is_occupied'] ?? payload['active'];
-    if (occupied == false) {
+    if (_isExplicitlyEmpty(payload)) {
       return 'empty';
     }
 
@@ -333,11 +339,18 @@ class ChairSyncController extends ChangeNotifier {
     ]) {
       final value = payload[key]?.toString().trim();
       if (value != null && value.isNotEmpty) {
-        return _normalizePostureCode(value);
+        final code = _normalizePostureCode(value);
+        // 連線狀態本身無法代表是否有人入座。
+        if ((key == 'status' || key == 'state') &&
+            ApiService.toDisplayName(code) == code &&
+            code != 'occupied') {
+          continue;
+        }
+        return code;
       }
     }
 
-    return occupied == true ? '' : 'empty';
+    return occupied == true ? 'occupied' : 'empty';
   }
 
   String _normalizePostureCode(String value) {
@@ -345,11 +358,14 @@ class ChairSyncController extends ChangeNotifier {
       case 'occupied':
       case 'seated':
       case 'sitting':
-        return 'normal';
+      case '有人入座':
+        return 'occupied';
       case 'unoccupied':
       case 'empty':
       case 'none':
       case 'no_data':
+      case '無人就坐':
+      case '無人入座':
         return 'empty';
       default:
         return value;

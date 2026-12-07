@@ -204,11 +204,12 @@ class _AuthPageState extends State<AuthPage> {
       setState(() => _isSubmitting = false);
       if (_mode == AuthMode.login) {
         final errorCode = result.errorCode?.toUpperCase();
-        final authError = errorCode == 'USER_NOT_FOUND'
-            ? _LoginErrorKind.username
-            : errorCode == 'INVALID_PASSWORD'
-            ? _LoginErrorKind.password
-            : _classifyLoginError(result.message);
+        final authError = switch (errorCode) {
+          'NETWORK_ERROR' => _LoginErrorKind.unknown,
+          'USER_NOT_FOUND' => _LoginErrorKind.username,
+          'INVALID_PASSWORD' => _LoginErrorKind.password,
+          _ => _classifyLoginError(result.message),
+        };
         setState(() {
           _usernameServerError = authError == _LoginErrorKind.username
               ? '無此使用者名稱，請去註冊'

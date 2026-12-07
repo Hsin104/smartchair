@@ -191,6 +191,7 @@ class _HomePageState extends State<HomePage> {
       onLogout: _logout,
       onAccountDeleted: _accountDeleted,
       onProfileChanged: _refreshAuthState,
+      onChairCalibrated: widget.chairSyncController.refreshFromServer,
     );
 
     return Scaffold(
@@ -241,16 +242,15 @@ class _HomePageState extends State<HomePage> {
                                   ),
                                 ),
                               );
-                              if (!mounted ||
-                                  !_isLoggedIn ||
-                                  previousChair != null) {
+                              if (!mounted || !_isLoggedIn) {
                                 return;
                               }
                               final selectedChair =
                                   await ApiService.getSavedChairId();
                               if (mounted &&
                                   _isLoggedIn &&
-                                  selectedChair != null) {
+                                  selectedChair != null &&
+                                  selectedChair != previousChair) {
                                 setState(() => _dashboardVersion++);
                               }
                             },

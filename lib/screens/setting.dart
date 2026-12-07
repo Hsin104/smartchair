@@ -14,6 +14,7 @@ class SettingPage extends StatefulWidget {
     this.onLogout,
     this.onAccountDeleted,
     this.onProfileChanged,
+    this.onChairCalibrated,
     required this.wellnessController,
   });
 
@@ -22,6 +23,7 @@ class SettingPage extends StatefulWidget {
   final Future<void> Function()? onLogout;
   final Future<void> Function()? onAccountDeleted;
   final Future<void> Function()? onProfileChanged;
+  final Future<void> Function()? onChairCalibrated;
   final WellnessController wellnessController;
 
   @override
@@ -77,6 +79,7 @@ class _SettingPageState extends State<SettingPage> {
   bool _isDeletingAccount = false;
   bool _isSelectingChair = false;
   String? _savedChairId;
+  bool _isCalibrating = false;
 
   String get _userScope {
     final email = widget.userEmail?.trim().toLowerCase();
@@ -238,7 +241,7 @@ class _SettingPageState extends State<SettingPage> {
   }
 
   Future<void> _changeChair() async {
-    if (_isSelectingChair) return;
+    if (_isSelectingChair || _isCalibrating) return;
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _isSelectingChair = true);
     try {
@@ -268,6 +271,37 @@ class _SettingPageState extends State<SettingPage> {
       ).showSnackBar(const SnackBar(content: Text('取得椅子清單失敗，請稍後再試。')));
     } finally {
       if (mounted) setState(() => _isSelectingChair = false);
+    }
+  }
+
+  Future<void> _calibrateChair() async {
+    final chairId = _savedChairId;
+    if (chairId == null || _isSelectingChair || _isCalibrating) return;
+    setState(() => _isCalibrating = true);
+    try {
+      // 從設定頁校準前先簽入目前選擇的椅子，避免操作到上一張椅子。
+      final checkin = await ApiService.chairCheckin(deviceId: chairId);
+      if (!mounted) return;
+      if (!checkin.success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(checkin.message)),
+        );
+        return;
+      }
+
+      final result = await ApiService.calibrateChairAuto();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result.message)),
+      );
+      if (result.success) await widget.onChairCalibrated?.call();
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('無法完成椅子校準流程，請稍後再試。')),
+      );
+    } finally {
+      if (mounted) setState(() => _isCalibrating = false);
     }
   }
 
@@ -1009,7 +1043,9 @@ class _SettingPageState extends State<SettingPage> {
                     ),
                   ),
                   OutlinedButton.icon(
-                    onPressed: widget.isLoggedIn && !_isSelectingChair
+                    onPressed: widget.isLoggedIn &&
+                            !_isSelectingChair &&
+                            !_isCalibrating
                         ? _changeChair
                         : null,
                     icon: _isSelectingChair
@@ -1027,6 +1063,17 @@ class _SettingPageState extends State<SettingPage> {
               const Text(
                 '椅子開機連線後，就會出現在清單中。',
                 style: TextStyle(color: Color(0xFF64738B)),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: widget.isLoggedIn &&
+                        _savedChairId != null &&
+                        !_isSelectingChair &&
+                        !_isCalibrating
+                    ? _calibrateChair
+                    : null,
+                icon: const Icon(Icons.tune_rounded),
+                label: Text(_isCalibrating ? '校準中…' : '校準'),
               ),
             ],
           ),

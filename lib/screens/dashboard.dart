@@ -275,20 +275,14 @@ class _DashboardPageState extends State<DashboardPage> {
     setState(() => _isCalibrating = true);
 
     try {
-      final chairId = await ApiService.getSavedChairId();
-      if (chairId == null || chairId.isEmpty) {
-        throw StateError('請先選擇椅子');
-      }
-      final checkin = await ApiService.chairCheckin(deviceId: chairId);
-      if (!checkin.success) {
-        throw StateError(checkin.message);
-      }
+      // 首次入座提示只會在椅子簽入成功後執行。
       final result = await ApiService.calibrateChairAuto();
 
       if (!mounted) return;
 
       if (result.success) {
         await widget.controller.refreshFromServer();
+        if (!mounted) return;
         final samplesText = result.samples != null
             ? '，樣本數 ${result.samples}'
             : '';
@@ -310,7 +304,8 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
-    final hasData = _postureCode.isNotEmpty;
+    final hasData = _postureCode.isNotEmpty &&
+        _postureCode != 'empty' && _postureCode != 'occupied';
     final isGood = _postureCode == 'normal';
 
     return SingleChildScrollView(
@@ -438,7 +433,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                _postureDisplay == '無人就坐'
+                !hasData
                     ? const SizedBox.shrink()
                     : Container(
                         padding: const EdgeInsets.symmetric(
@@ -536,42 +531,6 @@ class _DashboardPageState extends State<DashboardPage> {
           const SizedBox(height: 16),
 
           _buildReportSnapshot(),
-
-          const SizedBox(height: 16),
-
-          // 快速操作
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _isLoading ? null : _fetch,
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('更新'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: _isCalibrating ? null : _calibrateAuto,
-                        icon: const Icon(Icons.tune_rounded),
-                        label: Text(_isCalibrating ? '校準中...' : '校準'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );
