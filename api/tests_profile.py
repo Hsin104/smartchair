@@ -158,14 +158,14 @@ def _call(name, args, i):
 
 
 class ReactBindingTests(SimpleTestCase):
-    def _run(self, replies, tools, user_id=7):
+    def _run(self, replies, tools, user_id=7, allow_profile=True):
         session = _FakeSession(None)
         session.value = session
         with mock.patch('mcp.client.streamable_http.streamablehttp_client', lambda url: _Ctx((None, None, None))), \
                 mock.patch('mcp.ClientSession', lambda r, w: session), \
                 mock.patch('langchain_mcp_adapters.tools.load_mcp_tools', mock.AsyncMock(return_value=tools)), \
                 mock.patch.object(pa, 'ChatOpenAI', lambda **kw: _FakeLLM(replies)):
-            return asyncio.run(pa._run_react('問題', 'test-key', pa._new_usage(), user_id))
+            return asyncio.run(pa._run_react('問題', 'test-key', pa._new_usage(), user_id, allow_profile))
 
     def test_user_id_bound_and_profile_changed_once(self):
         history = _FakeTool('get_posture_history', '近 7 天久坐未動 40%')
@@ -203,6 +203,25 @@ class ReactBindingTests(SimpleTestCase):
         _, steps = self._run(replies, [update], user_id=0)
         self.assertEqual(update.calls, [])
         self.assertTrue(steps[0]['observation'].startswith('錯誤'))
+
+
+class ProfileRequestTests(ReactBindingTests):
+    def test_blocked_when_user_did_not_ask(self):
+        update = _FakeTool('update_chair_profile', '已調整。')
+        replies = [
+            AIMessage(content='', tool_calls=[_call('update_chair_profile', {'user_id': 7, 'reason': '後仰偏多', 'sensitivity_pct': 10}, 1)]),
+            AIMessage(content='完成'),
+        ]
+        _, steps = self._run(replies, [update], allow_profile=False)
+        self.assertEqual(update.calls, [])
+        self.assertEqual(steps[0]['observation'], '錯誤：使用者沒有要求調整提醒設定，未調整')
+
+    def test_only_explicit_requests_open_profile_tools(self):
+        from api.management.commands.weekly_advice import _WEEKLY_PROMPT
+        self.assertTrue(pa._asks_profile('久坐提醒太久了，幫我改成 25 分鐘'))
+        self.assertTrue(pa._asks_profile('幫我把設定恢復預設'))
+        for msg in ('', '脖子很痠怎麼辦', '久坐後腰很痠，有什麼伸展可以做？', _WEEKLY_PROMPT):
+            self.assertFalse(pa._asks_profile(msg), msg)
 
 
 class SettingsOnlyReplyTests(SimpleTestCase):

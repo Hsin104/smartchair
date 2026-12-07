@@ -65,11 +65,11 @@ Step 1 呼叫 get_posture_history(user_id)：取得身高體重、最近坐姿�
 Step 2 呼叫 search_knowledge_base(query)：有使用者自述時以他問的主題為查詢字串；查詢結果沒有回答到問題，
   就換一組關鍵字再查一次，不可用自己的知識補足；知識庫查無相關文獻且仍屬人體工學範疇時，才可呼叫 web_search
 Step 3 調整提醒設定（選做，每次回答最多呼叫一次 update_chair_profile 或 reset_chair_profile）
-- 只在以下情況調整：使用者明確要求調整提醒或恢復預設；或 Step 1 的近 7 天統計中「久坐未動」或某一種壞坐姿
-  明顯偏多（約佔壞坐姿 30% 以上），可把久坐提醒縮短、壞坐姿提醒秒數縮短或靈敏度調高，每次只小幅調整
-- 範圍：久坐提醒 20～60 分鐘、壞坐姿提醒 5～30 秒、靈敏度 -30～+30%；reason 寫依據的坐姿統計或使用者的要求
+- 只在「使用者自述」明確要求調整提醒（久坐提醒時間、提醒秒數、靈敏度）或恢復預設時才調整；
+  坐姿統計再差、使用者只是問問題或描述不適時都不可自行調整，可以在建議中提醒使用者能要求調整
+- 範圍：久坐提醒 20～60 分鐘、壞坐姿提醒 5～30 秒、靈敏度 -30～+30%；使用者要求的值超出範圍時改用最接近的上下限，
+  並在回覆說明；reason 寫使用者的要求
 - 工具回覆「錯誤」代表沒有調整，不可說已調整；調整成功時要在「⏰ 提醒」寫出調整前與調整後的設定與理由
-- 使用者只是問問題、沒有上述情況時不要調整
 Step 4 根據 Step 1～3 的結果，寫出個人化建議
 
 【防幻覺規則（違反任一條都算幻覺）】
@@ -176,9 +176,16 @@ def _new_usage() -> dict:
 # 需要使用者編號的 MCP 工具：呼叫時一律改用提問者的編號；調整設定的工具每次回答最多成功呼叫一次
 USER_TOOLS = {'get_posture_history', 'update_chair_profile', 'reset_chair_profile'}
 PROFILE_TOOLS = {'update_chair_profile', 'reset_chair_profile'}
+# 只有使用者的問題提到這些字時才開放調整工具（程式強制，不只靠 Prompt）：問一般問題、只送坐姿、週報都不會改到設定
+PROFILE_KEYWORDS = ('提醒', '設定', '靈敏', '預設', '震動')
 
 
-async def _run_react(question: str, api_key: str, usage: dict, user_id: int = 0) -> tuple[str, list]:
+def _asks_profile(user_message: str) -> bool:
+    return any(k in (user_message or '') for k in PROFILE_KEYWORDS)
+
+
+async def _run_react(question: str, api_key: str, usage: dict, user_id: int = 0,
+                     allow_profile: bool = False) -> tuple[str, list]:
     """
     手寫 ReAct 迴圈：Thought（模型回覆）→ Action（MCP 工具呼叫）→ Observation（工具回傳）→ 再思考。
 
@@ -225,9 +232,10 @@ async def _run_react(question: str, api_key: str, usage: dict, user_id: int = 0)
                     elif call['name'] == 'web_search' and not kb_searched:
                         observation = ('錯誤：必須先呼叫 search_knowledge_base 查詢知識庫，'
                                        '查無相關文獻時才可以使用 web_search')
-                    elif call['name'] in PROFILE_TOOLS and (profile_changed or not user_id):
+                    elif call['name'] in PROFILE_TOOLS and (profile_changed or not user_id or not allow_profile):
                         observation = ('錯誤：這次回答已經調整過提醒設定，未再調整' if profile_changed
-                                       else '錯誤：沒有提問者的使用者編號，未調整')
+                                       else '錯誤：沒有提問者的使用者編號，未調整' if not user_id
+                                       else '錯誤：使用者沒有要求調整提醒設定，未調整')
                     else:
                         if call['name'] in USER_TOOLS:
                             # 使用者編號由程式依提問者帶入，不採用 LLM 填的值：只能查詢、調整本人的資料
@@ -329,7 +337,7 @@ async def _answer(question: str, user_message: str, api_key: str, usage: dict,
                   user_id: int = 0) -> tuple[str, list]:
     """有使用者自述時先做範疇判斷：不可回答就直接拒答，不進 ReAct 迴圈；判斷結果記成第 0 步供檢視。"""
     if not user_message:
-        return await _run_react(question, api_key, usage, user_id)
+        return await _run_react(question, api_key, usage, user_id)   # 沒有使用者自述：不開放調整
 
     scope = await _classify_scope(user_message, api_key, usage)
     scope_step = {
@@ -346,7 +354,7 @@ async def _answer(question: str, user_message: str, api_key: str, usage: dict,
     # 刻意不把「已判定可回答」告訴 ReAct 迴圈：試過加上「不可使用拒答句」的提示，誘導題（問知識庫沒有的
     # 數字、研究、品牌）確實不再被拒答，但幻覺率從 0% 升到 4.6%（開始推薦品牌、不查知識庫就回答）。
     # 寧可偶爾保守拒答。Step 0 仍把關，因為分類器偶爾會漏（例如代問家人懷孕的椅子調整）
-    output, steps = await _run_react(question, api_key, usage, user_id)
+    output, steps = await _run_react(question, api_key, usage, user_id, _asks_profile(user_message))
     return output, [scope_step] + steps
 
 
