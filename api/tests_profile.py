@@ -203,3 +203,18 @@ class ReactBindingTests(SimpleTestCase):
         _, steps = self._run(replies, [update], user_id=0)
         self.assertEqual(update.calls, [])
         self.assertTrue(steps[0]['observation'].startswith('錯誤'))
+
+
+class SettingsOnlyReplyTests(SimpleTestCase):
+    STEP = {'action': 'update_chair_profile', 'observation': "[{'type': 'text', 'text': '已調整。調整前：…'}]"}
+
+    def test_settings_only_reply_has_no_citation_warning(self):
+        steps = [{'action': 'get_posture_history', 'observation': '…'}, self.STEP]
+        self.assertTrue(pa._settings_only(steps))
+        out = pa._validate_response('已將久坐提醒調整為 25 分鐘。\n\n📚 參考來源\n（無相關知識庫文獻）', True)
+        self.assertEqual(out, '已將久坐提醒調整為 25 分鐘。')
+
+    def test_warning_kept_when_knowledge_searched_or_not_changed(self):
+        self.assertFalse(pa._settings_only([self.STEP, {'action': 'search_knowledge_base', 'observation': '…'}]))
+        self.assertFalse(pa._settings_only([{'action': 'update_chair_profile', 'observation': '錯誤：…未調整'}]))
+        self.assertIn('系統提示', pa._validate_response('建議多起身。', False))

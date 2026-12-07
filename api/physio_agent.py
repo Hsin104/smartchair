@@ -364,7 +364,14 @@ def _usage_step(usage: dict) -> dict:
 
 # ── 防幻覺驗證 ─────────────────────────────────────────────────────────────────
 
-def _validate_response(response: str) -> str:
+def _settings_only(steps: list) -> bool:
+    """這次回答成功調整了提醒設定，而且沒有查知識庫或網路：純粹的設定操作，本來就沒有文獻可引用。"""
+    actions = {s.get('action') for s in steps}
+    changed = any(s.get('action') in PROFILE_TOOLS and '已調整。' in str(s.get('observation')) for s in steps)
+    return changed and not actions & {'search_knowledge_base', 'web_search'}
+
+
+def _validate_response(response: str, settings_only: bool = False) -> str:
     """驗證回覆是否包含知識庫來源引用，驗證後移除引用章節再回傳。"""
     has_citation = '📚 參考來源' in response or '參考來源' in response
 
@@ -375,6 +382,9 @@ def _validate_response(response: str) -> str:
             break
 
     # 拒答（規則 3）本來就不會附來源，不該再加「未附來源」警告，否則使用者會看到拒答句後面跟著一段系統提示
+    if settings_only:
+        # 只調整設定的回覆不加「未附來源」警告；模型偶爾會寫「參考來源：（無相關知識庫文獻）」，上面已一併移除
+        return response
     if not has_citation and not _is_refusal(response):
         response += (
             '\n\n---\n⚠️ 系統提示：此回覆未包含知識庫來源引用，'
@@ -599,7 +609,8 @@ async def get_advice_async(posture: str = '', user_id: int = 0, user_message: st
         logger.info(f'[PhysioAgent] Token 用量：{_usage_step(usage)["observation"]}')
         output, check_step = _check_actions(output.strip(), steps)
         extra = [check_step] if check_step else []
-        return _present_sources(_validate_response(output)), steps + extra + [_usage_step(usage)]
+        return (_present_sources(_validate_response(output, _settings_only(steps))),
+                steps + extra + [_usage_step(usage)])
     except asyncio.TimeoutError as e:
         logger.error(f'[PhysioAgent] OpenAI 請求逾時（{_LLM_TIMEOUT_SECONDS}秒）')
         raise RuntimeError(ERR_TIMEOUT) from e
