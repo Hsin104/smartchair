@@ -7,14 +7,16 @@ Physio Agent MCP Server — 獨立、長駐的 MCP 工具服務。
 透過 Streamable HTTP 監聽 settings.MCP_SERVER_HOST:MCP_SERVER_PORT，
 供 api/physio_agent.py（MCP Client + ReAct 迴圈）連線呼叫。
 
-暴露 3 個工具：
+暴露 5 個工具：
     search_knowledge_base — RAG 知識庫查詢（FAISS + OpenAI Embedding）
-    get_posture_history   — 個人化背景查詢（身高體重/BMI、坐姿歷史、7天壞坐姿統計）
+    get_posture_history   — 個人化背景查詢（身高體重/BMI、坐姿歷史、7天壞坐姿統計、目前提醒設定）
     web_search            — 網路搜尋補充查詢（Tavily API）
+    update_chair_profile  — 調整個人化提醒設定（久坐分鐘、壞坐姿秒數、靈敏度），範圍由程式檢查
+    reset_chair_profile   — 恢復預設提醒設定
 
-震動馬達觸發不經過 Agent：即時坐姿偵測到壞坐姿時由偵測管線
-（views.py / mqtt_subscriber.py）直接觸發，Agent 純粹負責諮詢與建議，
-不會因為使用者按「AI 建議」問問題、或系統跑週報回顧，就順帶讓馬達震動。
+震動馬達的觸發仍由椅子自行判斷（離線也能用），Agent 不直接讓馬達震動；
+Agent 能做的是調整「椅子何時提醒」的參數，隨入座的中立點一起送給椅子（api/chair_profile.py）。
+user_id 由 physio_agent 依提問者帶入並覆蓋 LLM 填的值，Agent 只能查詢、調整提問者本人的資料。
 """
 
 import logging
@@ -246,7 +248,65 @@ def _get_posture_history_sync(user_id: int) -> str:
     else:
         parts.append('近 7 天無不良坐姿紀錄。')
 
+    from .chair_profile import current, describe
+    parts.append(f'目前提醒設定：{describe(current(user_id))}。')
+
     return '\n\n'.join(parts)
+
+
+@mcp.tool()
+async def update_chair_profile(user_id: int, reason: str, sitting_limit_min: int | None = None,
+                               alert_delay_sec: int | None = None, sensitivity_pct: int | None = None) -> str:
+    """
+    調整使用者的個人化提醒設定，入座中會立即送到椅子（沒給的項目維持原值）：
+    - sitting_limit_min：久坐幾分鐘提醒起身，20～60（預設 30）
+    - alert_delay_sec：壞坐姿持續幾秒才震動，5～30（預設 10）
+    - sensitivity_pct：坐姿判斷靈敏度，-30～+30（預設 0；正值較敏感、較早判定為壞坐姿）
+    reason 必填，寫依據的坐姿紀錄（例如「近 7 天久坐未動佔 40%」）。超出範圍會被拒絕，不會送給椅子。
+    """
+    return await sync_to_async(_update_chair_profile_sync)(
+        user_id, reason, sitting_limit_min, alert_delay_sec, sensitivity_pct)
+
+
+def _update_chair_profile_sync(user_id, reason, sitting_limit_min, alert_delay_sec, sensitivity_pct) -> str:
+    from . import chair_profile
+    from .models import User
+
+    user = User.objects.filter(id=user_id).first()
+    if user is None:
+        return '錯誤：查無此使用者，未調整'
+    if not (reason or '').strip():
+        return '錯誤：必須說明調整理由（依據哪些坐姿紀錄），未調整'
+    values, errors = chair_profile.validate(sitting_limit_min, alert_delay_sec, sensitivity_pct)
+    if errors:
+        return '錯誤：' + '；'.join(errors) + '。未調整任何設定'
+    if not values:
+        return '錯誤：沒有指定要調整的項目，未調整'
+    before, after, sent = chair_profile.apply(user, values, reason.strip())
+    return _profile_result(before, after, sent)
+
+
+@mcp.tool()
+async def reset_chair_profile(user_id: int) -> str:
+    """把使用者的個人化提醒設定恢復預設值（久坐 30 分鐘、10 秒、靈敏度 0），使用者要求恢復預設時使用。"""
+    return await sync_to_async(_reset_chair_profile_sync)(user_id)
+
+
+def _reset_chair_profile_sync(user_id) -> str:
+    from . import chair_profile
+    from .models import User
+
+    user = User.objects.filter(id=user_id).first()
+    if user is None:
+        return '錯誤：查無此使用者，未調整'
+    before, after, sent = chair_profile.reset(user)
+    return _profile_result(before, after, sent)
+
+
+def _profile_result(before: dict, after: dict, sent: bool) -> str:
+    from .chair_profile import describe
+    where = '已送到使用者正在坐的椅子' if sent else '使用者目前未入座，下次入座時送到椅子'
+    return f'已調整。調整前：{describe(before)}。調整後：{describe(after)}。{where}。'
 
 
 @mcp.tool()

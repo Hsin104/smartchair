@@ -235,6 +235,23 @@ class ChairSession(models.Model):
         return f'{self.chair} — {self.user.username} — {"使用中" if self.is_active else "已結束"}'
 
 
+class ChairProfile(models.Model):
+    """Physio Agent 依坐姿紀錄調整的個人化提醒設定，入座時隨中立點送給椅子（範圍檢查見 api/chair_profile.py）。"""
+    user              = models.OneToOneField(User, on_delete=models.CASCADE, related_name='chair_profile')
+    sitting_limit_min = models.PositiveSmallIntegerField(default=30, verbose_name='久坐提醒分鐘數（20～60）')
+    alert_delay_sec   = models.PositiveSmallIntegerField(default=10, verbose_name='壞坐姿持續幾秒才震動（5～30）')
+    sensitivity_pct   = models.SmallIntegerField(default=0, verbose_name='靈敏度百分比（-30～+30，正值較敏感）')
+    reason            = models.TextField(blank=True, verbose_name='Agent 調整理由')
+    previous          = models.JSONField(null=True, blank=True, verbose_name='調整前的設定')
+    updated_at        = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = '個人化提醒設定'
+
+    def __str__(self):
+        return f'{self.user.username}：{self.sitting_limit_min} 分 / {self.alert_delay_sec} 秒 / {self.sensitivity_pct:+d}%'
+
+
 class AgentLog(models.Model):
     """Physio Agent 對話紀錄，儲存 LLM 的輸入與輸出。"""
 

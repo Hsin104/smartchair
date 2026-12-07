@@ -103,13 +103,17 @@ def resolve_neutral(chair: Chair, user=None):
 
 def push_neutral(chair: Chair, user=None) -> bool:
     """
-    把中立點送給椅子（retained）。user 有校正時送個人值（set_neutral），否則送預設值（reset_neutral）。
+    把中立點與個人化提醒設定送給椅子（retained）。user 有校正時送個人值（set_neutral），否則送預設值（reset_neutral）；
+    profile 沒有 user 或沒設定過時為預設值。
     設定只含數值，不含帳號名稱（設計 3-3）。
     """
+    from . import chair_profile
     x, y, source = resolve_neutral(chair, user)
     payload = {
         'cmd': 'set_neutral' if source == 'user' else 'reset_neutral',
         'neutral_x': x, 'neutral_y': y, 'normal_radius': NORMAL_RADIUS, 'source': source,
+        # 個人化提醒設定一起放在同一則 retained 訊息：retained 只保留最後一則，分開送會互相覆蓋
+        'profile': chair_profile.payload(chair_profile.current(user)),
     }
     return publish_json(config_topic(chair.device_id), payload, retain=True)
 

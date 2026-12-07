@@ -217,15 +217,14 @@ def _build_features(seat_pressure_data, back_pressure_data=None,
     ]], dtype=np.float32)
 
 
-_SEDENTARY_MINUTES = django_settings.SEDENTARY_MINUTES
-
 def _check_sedentary(user, prediction):
-    """以最後一次離座為起點，持續坐超過設定時間則判定為久坐未動。"""
+    """以最後一次離座為起點，持續坐超過設定時間（個人化設定，預設 settings.SEDENTARY_MINUTES）則判定為久坐未動。"""
     if prediction in ('empty', 'sedentary'):
         return prediction
 
+    from .chair_profile import current
     now = timezone.now()
-    cutoff = now - timedelta(minutes=_SEDENTARY_MINUTES)
+    cutoff = now - timedelta(minutes=current(user)['sitting_limit_min'])
 
     # 最近 N 分鐘內有離座紀錄 → 剛坐下，不觸發
     if PostureRecord.objects.filter(user=user, posture='empty', timestamp__gte=cutoff).exists():

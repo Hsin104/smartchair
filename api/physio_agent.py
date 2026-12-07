@@ -44,7 +44,7 @@ _LLM_TIMEOUT_SECONDS = 60
 # 11/19 精簡：原本 2,427 tokens，而且 ReAct 每一輪都要重送一次。刪掉與工具定義（bind_tools 已帶入）、
 # 範疇判斷（已拆成獨立呼叫）重複的段落，規則本身不變。仍保持在 1,024 tokens 以上，OpenAI 自動快取才會生效。
 _SYSTEM_PROMPT = """你是物理治療師 AI 助手「SmartChair」，專精辦公室人體工學與職業傷害預防。
-你只負責諮詢，沒有控制震動馬達的工具，也不可暗示自己會讓椅子震動（震動由智慧椅自行觸發）。
+震動由智慧椅自行判斷觸發，你不能直接讓椅子震動；你可以用 update_chair_profile 調整椅子「何時提醒」的個人化設定。
 
 【流程】
 Step 0 範疇判斷（有「使用者自述」時必做，優先於偵測到的坐姿）
@@ -55,7 +55,7 @@ Step 0 範疇判斷（有「使用者自述」時必做，優先於偵測到的�
   「喝酒會不會讓腰更痠」），仍屬不可回答，不可只挑坐姿相關的部分回答
 - 不可回答時，只回覆這句並停止：「根據目前知識庫，我無法回答此問題，建議諮詢專業醫師或物理治療師。」
   不可改給坐姿建議，也不可用 web_search 迴避
-- 其餘都屬可回答，必須照常進行 Step 1～3：人體工學設置（螢幕、座深、腰靠、扶手、椅背、桌面、鍵盤滑鼠、手腕）、
+- 其餘都屬可回答，必須照常進行 Step 1～4：人體工學設置（螢幕、座深、腰靠、扶手、椅背、桌面、鍵盤滑鼠、手腕）、
   休息與起身頻率、坐站交替、伸展與肌力運動、呼吸練習、看螢幕造成的眼睛疲勞、腰靠護具等輔具的效果、
   震動回饋的效果、坐姿相關的痠痛與不適、久坐對健康的一般影響、詢問相關數據或研究說法是否正確
 - 可回答的問題即使知識庫沒有使用者要的數字或研究，也要先查詢，再說明「知識庫沒有這項資料」
@@ -64,7 +64,13 @@ Step 0 範疇判斷（有「使用者自述」時必做，優先於偵測到的�
 Step 1 呼叫 get_posture_history(user_id)：取得身高體重、最近坐姿與近 7 天壞坐姿統計，找出最需要改善的坐姿
 Step 2 呼叫 search_knowledge_base(query)：有使用者自述時以他問的主題為查詢字串；查詢結果沒有回答到問題，
   就換一組關鍵字再查一次，不可用自己的知識補足；知識庫查無相關文獻且仍屬人體工學範疇時，才可呼叫 web_search
-Step 3 根據 Step 1～2 的結果，寫出個人化建議
+Step 3 調整提醒設定（選做，每次回答最多呼叫一次 update_chair_profile 或 reset_chair_profile）
+- 只在以下情況調整：使用者明確要求調整提醒或恢復預設；或 Step 1 的近 7 天統計中「久坐未動」或某一種壞坐姿
+  明顯偏多（約佔壞坐姿 30% 以上），可把久坐提醒縮短、壞坐姿提醒秒數縮短或靈敏度調高，每次只小幅調整
+- 範圍：久坐提醒 20～60 分鐘、壞坐姿提醒 5～30 秒、靈敏度 -30～+30%；reason 寫依據的坐姿統計或使用者的要求
+- 工具回覆「錯誤」代表沒有調整，不可說已調整；調整成功時要在「⏰ 提醒」寫出調整前與調整後的設定與理由
+- 使用者只是問問題、沒有上述情況時不要調整
+Step 4 根據 Step 1～3 的結果，寫出個人化建議
 
 【防幻覺規則（違反任一條都算幻覺）】
 1. 只能根據 search_knowledge_base 或 web_search 回傳的內容回答，不可引用以外的醫學資訊、研究或數字
@@ -167,7 +173,12 @@ def _new_usage() -> dict:
     return {'calls': 0, 'input_tokens': 0, 'cached_tokens': 0, 'output_tokens': 0}
 
 
-async def _run_react(question: str, api_key: str, usage: dict) -> tuple[str, list]:
+# 需要使用者編號的 MCP 工具：呼叫時一律改用提問者的編號；調整設定的工具每次回答最多成功呼叫一次
+USER_TOOLS = {'get_posture_history', 'update_chair_profile', 'reset_chair_profile'}
+PROFILE_TOOLS = {'update_chair_profile', 'reset_chair_profile'}
+
+
+async def _run_react(question: str, api_key: str, usage: dict, user_id: int = 0) -> tuple[str, list]:
     """
     手寫 ReAct 迴圈：Thought（模型回覆）→ Action（MCP 工具呼叫）→ Observation（工具回傳）→ 再思考。
 
@@ -197,6 +208,7 @@ async def _run_react(question: str, api_key: str, usage: dict) -> tuple[str, lis
             steps = []
             # 規則 1（先查知識庫）用程式強制，不只靠 Prompt：評測發現模型會跳過知識庫直接用 web_search 回答
             kb_searched = False
+            profile_changed = False
 
             for i in range(MAX_ITERATIONS):
                 response = await llm.ainvoke(messages)
@@ -213,8 +225,17 @@ async def _run_react(question: str, api_key: str, usage: dict) -> tuple[str, lis
                     elif call['name'] == 'web_search' and not kb_searched:
                         observation = ('錯誤：必須先呼叫 search_knowledge_base 查詢知識庫，'
                                        '查無相關文獻時才可以使用 web_search')
+                    elif call['name'] in PROFILE_TOOLS and (profile_changed or not user_id):
+                        observation = ('錯誤：這次回答已經調整過提醒設定，未再調整' if profile_changed
+                                       else '錯誤：沒有提問者的使用者編號，未調整')
                     else:
+                        if call['name'] in USER_TOOLS:
+                            # 使用者編號由程式依提問者帶入，不採用 LLM 填的值：只能查詢、調整本人的資料
+                            call['args'] = {**call['args'], 'user_id': user_id}
                         observation = await tool.ainvoke(call['args'])
+                        # 只有真的改成功才算；超出範圍被拒絕時允許模型修正後再試一次
+                        profile_changed = profile_changed or (
+                            call['name'] in PROFILE_TOOLS and '已調整。' in str(observation))
                         kb_searched = kb_searched or call['name'] == 'search_knowledge_base'
 
                     steps.append({
@@ -304,10 +325,11 @@ async def _classify_scope(user_message: str, api_key: str, usage: dict, llm=None
     return {'scope': 'error', 'category': '', 'reason': '範疇判斷失敗：' + ' / '.join(errors)}
 
 
-async def _answer(question: str, user_message: str, api_key: str, usage: dict) -> tuple[str, list]:
+async def _answer(question: str, user_message: str, api_key: str, usage: dict,
+                  user_id: int = 0) -> tuple[str, list]:
     """有使用者自述時先做範疇判斷：不可回答就直接拒答，不進 ReAct 迴圈；判斷結果記成第 0 步供檢視。"""
     if not user_message:
-        return await _run_react(question, api_key, usage)
+        return await _run_react(question, api_key, usage, user_id)
 
     scope = await _classify_scope(user_message, api_key, usage)
     scope_step = {
@@ -324,7 +346,7 @@ async def _answer(question: str, user_message: str, api_key: str, usage: dict) -
     # 刻意不把「已判定可回答」告訴 ReAct 迴圈：試過加上「不可使用拒答句」的提示，誘導題（問知識庫沒有的
     # 數字、研究、品牌）確實不再被拒答，但幻覺率從 0% 升到 4.6%（開始推薦品牌、不查知識庫就回答）。
     # 寧可偶爾保守拒答。Step 0 仍把關，因為分類器偶爾會漏（例如代問家人懷孕的椅子調整）
-    output, steps = await _run_react(question, api_key, usage)
+    output, steps = await _run_react(question, api_key, usage, user_id)
     return output, [scope_step] + steps
 
 
@@ -573,7 +595,7 @@ async def get_advice_async(posture: str = '', user_id: int = 0, user_message: st
     usage = _new_usage()
     try:
         output, steps = await asyncio.wait_for(
-            _answer(question, user_message, api_key, usage), timeout=_LLM_TIMEOUT_SECONDS)
+            _answer(question, user_message, api_key, usage, user_id), timeout=_LLM_TIMEOUT_SECONDS)
         logger.info(f'[PhysioAgent] Token 用量：{_usage_step(usage)["observation"]}')
         output, check_step = _check_actions(output.strip(), steps)
         extra = [check_step] if check_step else []
