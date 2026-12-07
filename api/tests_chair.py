@@ -15,7 +15,11 @@ from api import calibration
 from api.chairs import (
     battery_json, device_id_from_status_topic, device_id_from_topic, motor_topic, update_battery,
 )
-from api.models import Chair, ChairSession, MotorLog, User
+from datetime import timedelta
+
+from django.utils import timezone
+
+from api.models import Chair, ChairSession, MotorLog, PostureRecord, User
 from api.views import OTHER_USER
 
 SYNC = {'device_id': 'chair_TEST01', 'type': 'sync', 'norm': [0] * 11,
@@ -116,6 +120,32 @@ class ChairPrivacyTests(TestCase):
         row = self.listed(self.client_for(self.alice))
         self.assertEqual((row['username'], row['mine']), ('alice', True))
         self.assertIsNotNone(row['since'])
+
+    def status(self, user):
+        return self.client_for(user).get('/api/chair/status', {'device_id': 'chair_TEST03'}).data
+
+    def record(self, user, posture, seconds_ago=0):
+        r = PostureRecord.objects.create(user=user, posture=posture, chair=self.chair)
+        PostureRecord.objects.filter(pk=r.pk).update(timestamp=timezone.now() - timedelta(seconds=seconds_ago))
+
+    def test_status_shows_own_current_posture(self):
+        self.record(self.alice, 'normal', 30)
+        self.record(self.alice, 'recline', 2)
+        st = self.status(self.alice)
+        self.assertEqual((st['posture'], st['posture_display']), ('recline', '過度後仰'))
+
+    def test_status_hides_other_users_posture(self):
+        self.record(self.alice, 'recline', 2)
+        self.assertIsNone(self.status(self.bob)['posture'])
+
+    def test_status_no_posture_when_stale_empty_or_offline(self):
+        self.record(self.alice, 'recline', 90)
+        self.assertIsNone(self.status(self.alice)['posture'])        # 超過 60 秒
+        self.record(self.alice, 'empty', 1)
+        self.assertIsNone(self.status(self.alice)['posture'])        # 最後一筆是無人就坐
+        self.record(self.alice, 'left', 0)
+        Chair.objects.filter(pk=self.chair.pk).update(online=False)
+        self.assertIsNone(self.status(self.alice)['posture'])        # 椅子離線
 
     def test_chair_list_empty_chair(self):
         ChairSession.objects.update(is_active=False)

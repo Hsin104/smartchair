@@ -143,7 +143,7 @@
 
 | API | 說明 |
 |---|---|
-| `GET /chair/status?device_id=` | 某張椅子的狀態（需登入）：`device_id`、`online`、`active`、`mine`、`username`、`since`、`calibrated`、`battery`（不帶參數＝目前唯一那張實體椅子）。別人坐時 `username`＝「（其他使用者）」、`since`＝null、`calibrated`＝false |
+| `GET /chair/status?device_id=` | 某張椅子的狀態（需登入）：`device_id`、`online`、`active`、`mine`、`username`、`since`、`calibrated`、`battery`（不帶參數＝目前唯一那張實體椅子）。別人坐時 `username`＝「（其他使用者）」、`since`＝null、`calibrated`＝false。自己坐且椅子在線時另回 `posture`／`posture_display`（最近 60 秒內的坐姿，沒有則 null），AI 建議請帶這個坐姿 |
 | `GET /chairs` | 所有椅子清單（不需登入）：`device_id`、`online`、`active`、`mine`、`username`、`since`、`last_seen`、`firmware`、`battery`。只有自己坐的椅子回傳自己的帳號與入座時間；別人坐的 `username`＝「（其他使用者）」、`since`＝null |
 
 `online`：以椅子自己回報的連線狀態為準（韌體 2.0），斷電或斷網約 20～25 秒後變成 `false`。椅子沒人坐時 30 秒才送一筆資料，`last_seen` 舊一點是正常的，請以 `online` 判斷。

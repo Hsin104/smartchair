@@ -1180,13 +1180,31 @@ def chair_status(request):
         device_id=request.query_params.get('device_id') or django_settings.DEFAULT_CHAIR_DEVICE_ID).first()
     session = active_session(chair) if chair else None
     info = _occupant(session, request)
+    posture = _current_posture(session, chair) if info['mine'] and chair and is_online(chair) else None
     return Response({
         'device_id':  chair.device_id if chair else None,
         'online':     bool(chair and is_online(chair)),
         'battery':    battery_json(chair) if chair else None,
         **info,
         'calibrated': bool(info['mine'] and user_calibration(session.user) is not None),
+        'posture':         posture,
+        'posture_display': POSTURE_DISPLAY.get(posture) if posture else None,
     })
+
+
+CURRENT_POSTURE_SECONDS = 60
+
+
+def _current_posture(session, chair):
+    """
+    自己坐的椅子上，最近 60 秒內最後一筆坐姿（App 的即時坐姿與 AI 建議用）；
+    超過 60 秒沒有新紀錄、或最後一筆是無人就坐時回傳 None，App 會顯示有人入座／無人就坐而不是過時的坐姿。
+    """
+    record = PostureRecord.objects.filter(
+        user=session.user, chair=chair,
+        timestamp__gte=timezone.now() - timedelta(seconds=CURRENT_POSTURE_SECONDS),
+    ).order_by('-timestamp').first()
+    return record.posture if record and record.posture != 'empty' else None
 
 
 @api_view(['GET'])
