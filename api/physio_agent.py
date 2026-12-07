@@ -37,6 +37,10 @@ MAX_ITERATIONS = 8
 # 正常 2~4 步的 ReAct 迴圈約 20~30 秒完成，8 步的極端情況也大約 60~70 秒，
 # 設 60 秒避免單次請求卡住時無限期等待。
 _LLM_TIMEOUT_SECONDS = 60
+# 非同步任務（agent_worker）的總時限。12/07 正式主機量測：呼叫 OpenAI 一次中位數 5 秒、20 次有 3 次超過 10 秒，
+# 一題要連續呼叫 4～6 次，60 秒常不夠；App 最多等 180 秒，放寬到 150 秒。
+# 舊的同步 POST /api/agent 在 Gunicorn 裡跑（worker timeout 120 秒），維持 60 秒。
+AGENT_JOB_TIMEOUT_SECONDS = 150
 
 
 # ── System Prompt ──────────────────────────────────────────────────────────────
@@ -606,13 +610,14 @@ def get_advice(posture: str = '', user_id: int = 0, user_message: str = '') -> t
     return asyncio.run(get_advice_async(posture, user_id, user_message))
 
 
-async def get_advice_async(posture: str = '', user_id: int = 0, user_message: str = '') -> tuple[str, list]:
+async def get_advice_async(posture: str = '', user_id: int = 0, user_message: str = '',
+                           timeout: float = _LLM_TIMEOUT_SECONDS) -> tuple[str, list]:
     """
     回傳 (advice, steps)：
         advice — 最終回覆文字（已通過防幻覺驗證）
         steps  — ReAct 迴圈逐步紀錄（Thought/Action/Observation），供 AgentLog.steps 落地保存
 
-    整段以 asyncio.wait_for 包住：OpenAI／MCP 沒回應時最多等 _LLM_TIMEOUT_SECONDS 秒就放棄，
+    整段以 asyncio.wait_for 包住：OpenAI／MCP 沒回應時最多等 timeout 秒（預設 _LLM_TIMEOUT_SECONDS）就放棄，
     不會讓呼叫端無限期等待。
     """
     fake_latency = getattr(settings, 'AGENT_FAKE_LATENCY_SECONDS', 0)
@@ -631,14 +636,14 @@ async def get_advice_async(posture: str = '', user_id: int = 0, user_message: st
     usage = _new_usage()
     try:
         output, steps = await asyncio.wait_for(
-            _answer(question, user_message, api_key, usage, user_id), timeout=_LLM_TIMEOUT_SECONDS)
+            _answer(question, user_message, api_key, usage, user_id), timeout=timeout)
         logger.info(f'[PhysioAgent] Token 用量：{_usage_step(usage)["observation"]}')
         output, check_step = _check_actions(output.strip(), steps)
         extra = [check_step] if check_step else []
         return (_present_sources(_validate_response(output, _settings_only(steps)), _used_web(steps)),
                 steps + extra + [_usage_step(usage)])
     except asyncio.TimeoutError as e:
-        logger.error(f'[PhysioAgent] OpenAI 請求逾時（{_LLM_TIMEOUT_SECONDS}秒）')
+        logger.error(f'[PhysioAgent] OpenAI 請求逾時（{timeout}秒）')
         raise RuntimeError(ERR_TIMEOUT) from e
     except Exception as e:
         msg = _leaf_error_message(e)

@@ -19,7 +19,7 @@ Physio Agent 非同步任務處理服務：python manage.py agent_worker
     多個 worker 不會搶到同一筆。
 
 沒有回應的保護：
-    get_advice_async 內部以 asyncio.wait_for 限制 60 秒，逾時任務標記 failed 並附中文原因，
+    get_advice_async 內部以 asyncio.wait_for 限制 AGENT_JOB_TIMEOUT_SECONDS（150 秒），逾時任務標記 failed 並附中文原因，
     App 不會無限期等待。worker 本身被重啟時，正在處理中的任務會在下次啟動時標記為 failed。
 """
 
@@ -37,7 +37,7 @@ from django.db import close_old_connections, transaction
 from django.utils import timezone
 
 from api.models import AgentJob, AgentLog
-from api.physio_agent import POSTURE_DISPLAY, get_advice_async
+from api.physio_agent import AGENT_JOB_TIMEOUT_SECONDS, POSTURE_DISPLAY, get_advice_async
 from api.stretch import recommend_exercises
 
 logger = logging.getLogger(__name__)
@@ -113,7 +113,8 @@ def _finish(job: AgentJob, advice: str = '', steps=None, error: str = ''):
 async def _process(job: AgentJob):
     try:
         try:
-            advice, steps = await get_advice_async(job.posture, job.user_id, job.user_message)
+            advice, steps = await get_advice_async(job.posture, job.user_id, job.user_message,
+                                                   timeout=AGENT_JOB_TIMEOUT_SECONDS)
         except Exception as e:
             # get_advice_async 已把逾時／額度／MCP 斷線轉成中文訊息
             logger.warning(f'[agent_worker] 任務 {job.id} 失敗：{e}')
