@@ -56,7 +56,7 @@ class _SmartChairAppState extends State<SmartChairApp> {
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: '智慧座椅',
+      title: 'smart_chair',
       theme: ThemeData(
         useMaterial3: true,
         fontFamily: _appFont,

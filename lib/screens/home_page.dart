@@ -223,11 +223,7 @@ class _HomePageState extends State<HomePage> {
                     children: [
                       Row(
                         children: [
-                          _BrandBadge(
-                            colorScheme: colorScheme,
-                            showWebTag: true,
-                            compact: false,
-                          ),
+                          const _BrandBadge(showWebTag: true, compact: false),
                           const Spacer(),
                           IconButton(
                             tooltip: '個人設定',
@@ -442,12 +438,31 @@ class _AuthLandingPage extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    _BrandBadge(
-                      colorScheme: colorScheme,
-                      showWebTag: true,
-                      compact: false,
+                    Image.asset(
+                      'assets/images/chair.png',
+                      width: double.infinity,
+                      height: 180,
+                      fit: BoxFit.contain,
+                      semanticLabel: '藍色智慧座椅',
                     ),
-                    const SizedBox(height: 36),
+                    const SizedBox(height: 16),
+                    const Row(
+                      children: [
+                        Expanded(child: SizedBox.shrink()),
+                        _BrandTitle(),
+                        Expanded(
+                          child: Padding(
+                            padding: EdgeInsets.only(left: 8),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: _WebTag(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 24),
                     Row(
                       children: [
                         Expanded(
@@ -510,13 +525,8 @@ class _AuthLandingPage extends StatelessWidget {
 }
 
 class _BrandBadge extends StatelessWidget {
-  const _BrandBadge({
-    required this.colorScheme,
-    required this.showWebTag,
-    required this.compact,
-  });
+  const _BrandBadge({required this.showWebTag, required this.compact});
 
-  final ColorScheme colorScheme;
   final bool showWebTag;
   final bool compact;
 
@@ -525,52 +535,64 @@ class _BrandBadge extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
+        Image.asset(
+          'assets/images/chair.png',
           width: compact ? 32 : 40,
           height: compact ? 32 : 40,
-          decoration: BoxDecoration(
-            color: colorScheme.primary.withValues(alpha: 0.16),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(
-            Icons.event_seat_rounded,
-            color: colorScheme.primary,
-            size: compact ? 20 : 26,
-          ),
+          fit: BoxFit.contain,
+          excludeFromSemantics: true,
         ),
         const SizedBox(width: 10),
-        const Text(
-          '智慧座椅',
-          style: TextStyle(
-            fontSize: 40,
-            fontWeight: FontWeight.w900,
-            color: Color(0xFF0F172A),
-            letterSpacing: 1.2,
-          ),
-        ),
+        const _BrandTitle(),
         if (showWebTag) ...[
           const SizedBox(width: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-            decoration: BoxDecoration(
-              color: const Color(0xFF0F766E).withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(
-                color: const Color(0xFF0F766E).withValues(alpha: 0.2),
-              ),
-            ),
-            child: const Text(
-              'WEB',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                color: Color(0xFF0F766E),
-                letterSpacing: 1.2,
-              ),
-            ),
-          ),
+          const _WebTag(),
         ],
       ],
+    );
+  }
+}
+
+class _BrandTitle extends StatelessWidget {
+  const _BrandTitle();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Text(
+      '智慧座椅',
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontSize: 40,
+        fontWeight: FontWeight.w900,
+        color: Color(0xFF0F172A),
+        letterSpacing: 1.2,
+      ),
+    );
+  }
+}
+
+class _WebTag extends StatelessWidget {
+  const _WebTag();
+
+  @override
+  Widget build(BuildContext context) {
+    const color = Color(0xFF0F766E);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.2)),
+      ),
+      child: const Text(
+        'WEB',
+        style: TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.w800,
+          color: color,
+          letterSpacing: 1.2,
+        ),
+      ),
     );
   }
 }

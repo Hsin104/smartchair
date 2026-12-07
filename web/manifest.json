@@ -1,6 +1,6 @@
 {
-    "name": "smart_chair_app",
-    "short_name": "smart_chair_app",
+    "name": "smart_chair",
+    "short_name": "smart_chair",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
