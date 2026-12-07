@@ -153,14 +153,19 @@ def _fatal_error(msg: str) -> str:
     return ''
 
 
+SETTINGS_REPLY_HEAD = '⏰ 提醒設定\n已依您的要求調整提醒設定。'
+
+
 def _is_refusal(response: str) -> bool:
     return '無法回答' in response and '知識庫' in response
 
 
 def exercises_for_reply(posture: str, advice: str) -> list:
-    """回覆附帶的伸展動作卡片：依坐姿查表；拒答（含範疇判斷失敗的保守訊息）時不附，避免「無法回答」底下又推薦動作。"""
+    """回覆附帶的伸展動作卡片：依坐姿查表；拒答（含範疇判斷失敗的保守訊息）與純設定回覆時不附，避免回覆底下又推薦動作。"""
     from .stretch import recommend_exercises
-    return [] if _is_refusal(advice) else recommend_exercises(posture)
+    if _is_refusal(advice) or advice.startswith(SETTINGS_REPLY_HEAD):
+        return []
+    return recommend_exercises(posture)
 
 
 # ── Token 用量 ─────────────────────────────────────────────────────────────────
@@ -409,6 +414,22 @@ def _settings_only(steps: list) -> bool:
     actions = {s.get('action') for s in steps}
     changed = any(s.get('action') in PROFILE_TOOLS and '已調整。' in str(s.get('observation')) for s in steps)
     return changed and not actions & {'search_knowledge_base', 'web_search'}
+
+
+def _settings_reply(steps: list) -> str:
+    """
+    純設定操作的回覆改由程式用設定工具的結果組成，不採用 LLM 的草稿：12/07 正式環境「請把久坐提醒改成 25 分鐘」
+    LLM 在沒有查知識庫的情況下自行補了 3 個伸展動作與參考資料，雖被出處核對標上警告，但本來就不該出現。
+    """
+    obs = ''
+    for s in steps:
+        if s.get('action') in PROFILE_TOOLS and '已調整。' in str(s.get('observation')):
+            obs = str(s.get('observation'))
+    m = re.search(r'已調整。(.*?)(?:[\'"]|$)', obs, re.S)
+    detail = (m.group(1) if m else '').replace('\\n', '').replace('使用者', '您').strip()
+    lines = [s.strip() + '。' for s in detail.split('。') if s.strip()]
+    return (SETTINGS_REPLY_HEAD + '\n' + '\n'.join(lines)
+            + '\n\n如需改回原本的設定，可以再請我「恢復預設提醒設定」。')
 
 
 def _validate_response(response: str, settings_only: bool = False) -> str:
@@ -666,6 +687,13 @@ async def get_advice_async(posture: str = '', user_id: int = 0, user_message: st
         output, steps = await asyncio.wait_for(
             _answer(question, user_message, api_key, usage, user_id), timeout=timeout)
         logger.info(f'[PhysioAgent] Token 用量：{_usage_step(usage)["observation"]}')
+        if _settings_only(steps):
+            steps = steps + [{
+                'step': -3, 'thought': '純設定操作：回覆改用設定工具的結果，不採用 LLM 草稿',
+                'action': 'settings_reply', 'action_input': {'llm_draft': output.strip()[:1500]},
+                'observation': '已改以設定工具結果回覆（LLM 草稿保留於 action_input 供檢視）',
+            }]
+            output = _settings_reply(steps)
         output, check_step = _check_actions(output.strip(), steps)
         extra = [check_step] if check_step else []
         return (_present_sources(_validate_response(output, _settings_only(steps)), _used_web(steps)),

@@ -8,6 +8,7 @@ import asyncio
 from datetime import datetime, timezone as dt_timezone
 from unittest import mock
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
@@ -62,6 +63,50 @@ class SettingRequestTests(TestCase):
             output, steps = asyncio.run(pa._answer('q', '推薦我買哪個牌子的人體工學椅？', 'k', {}, 1))
         scope.assert_called_once()
         self.assertEqual(output, pa.REFUSAL_SENTENCE)
+
+
+class SettingsOnlyReplyTests(TestCase):
+    """純設定操作的回覆由程式用工具結果組成（12/07 正式環境 LLM 自行補了 3 個無出處動作與參考資料）。"""
+
+    OBS = ("[{'type': 'text', 'text': '已調整。調整前：久坐 30 分鐘提醒、壞坐姿持續 10 秒震動、靈敏度預設。"
+           "調整後：久坐 25 分鐘提醒、壞坐姿持續 10 秒震動、靈敏度預設。已送到使用者正在坐的椅子。'}]")
+    DRAFT = ('✅ 立即改善\n1. 頸部伸展：維持 15 秒\n2. 肩膀放鬆：10 次\n\n'
+             '⏰ 提醒\n已將久坐提醒調整為 25 分鐘\n\n📚 參考資料：OSHA')
+
+    def _run(self, steps):
+        async def fake_answer(*a, **k):
+            return self.DRAFT, list(steps)
+        with mock.patch.object(pa, '_answer', side_effect=fake_answer), \
+                mock.patch.object(settings, 'OPENAI_API_KEY', 'k', create=True):
+            return asyncio.run(pa.get_advice_async(posture='forward', user_id=1, user_message='請把久坐提醒改成 25 分鐘'))
+
+    def test_settings_only_uses_tool_result(self):
+        reply, steps = self._run([{'step': 1, 'action': 'update_chair_profile', 'observation': self.OBS}])
+        self.assertTrue(reply.startswith(pa.SETTINGS_REPLY_HEAD))
+        self.assertIn('調整後：久坐 25 分鐘提醒', reply)
+        self.assertIn('已送到您正在坐的椅子。', reply)
+        for bad in ('立即改善', '⚠️', 'OSHA', '頸部伸展', '參考'):
+            self.assertNotIn(bad, reply)
+        self.assertNotIn('action_check', [s.get('action') for s in steps])
+        draft_step = next(s for s in steps if s.get('action') == 'settings_reply')
+        self.assertIn('頸部伸展', draft_step['action_input']['llm_draft'])
+        self.assertEqual(pa.exercises_for_reply('forward', reply), [])
+
+    def test_not_seated_message(self):
+        obs = '已調整。調整前：A。調整後：B。使用者目前未入座，下次入座時送到椅子。'
+        reply, _ = self._run([{'step': 1, 'action': 'update_chair_profile', 'observation': obs}])
+        self.assertIn('您目前未入座，下次入座時送到椅子。', reply)
+
+    def test_with_knowledge_search_keeps_llm_answer(self):
+        steps = [{'step': 1, 'action': 'update_chair_profile', 'observation': self.OBS},
+                 {'step': 2, 'action': 'search_knowledge_base', 'observation': '[]'}]
+        reply, _ = self._run(steps)
+        self.assertIn('立即改善', reply)
+        self.assertFalse(reply.startswith(pa.SETTINGS_REPLY_HEAD))
+
+    def test_failed_adjust_keeps_llm_answer(self):
+        reply, _ = self._run([{'step': 1, 'action': 'update_chair_profile', 'observation': '錯誤：超出範圍，未調整'}])
+        self.assertFalse(reply.startswith(pa.SETTINGS_REPLY_HEAD))
 
 
 class ExercisesForReplyTests(TestCase):
