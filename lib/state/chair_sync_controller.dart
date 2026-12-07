@@ -264,7 +264,10 @@ class ChairSyncController extends ChangeNotifier {
   void _applyPosturePayload(Map<String, dynamic> source) {
     final code = _postureCodeFrom(source);
     final backendDisplay = source['posture_display']?.toString().trim();
-    final displayName = code == 'empty' || code == ApiService.waitingForPosture
+    final displayName =
+        code == ApiService.waitingForPosture && source['mine'] == false
+        ? '使用中'
+        : code == 'empty' || code == ApiService.waitingForPosture
         ? ApiService.toDisplayName(code)
         : backendDisplay?.isNotEmpty == true
         ? backendDisplay!

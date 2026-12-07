@@ -352,7 +352,9 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
   @override
   Widget build(BuildContext context) {
     final postureCode = widget.controller.postureCode;
-    final postureLabel = postureCode.isNotEmpty
+    final postureLabel = postureCode == ApiService.waitingForPosture
+        ? widget.controller.postureLabel
+        : postureCode.isNotEmpty
         ? ApiService.toDisplayName(postureCode)
         : '尚未同步';
     final risk = postureCode.isNotEmpty

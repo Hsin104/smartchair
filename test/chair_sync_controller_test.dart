@@ -13,7 +13,7 @@ void main() {
     SharedPreferences.setMockInitialValues({'auth_token': 'test-token'});
     final controller = ChairSyncController();
     addTearDown(controller.dispose);
-    Map<String, Object>? status = {
+    Map<String, Object?>? status = {
       'online': true,
       'current': {'posture': 'normal'},
     };
@@ -34,7 +34,17 @@ void main() {
 
       status = {'online': true, 'occupied': true};
       await controller.refreshFromServer();
-      expect(controller.postureLabel, '有人入座');
+      expect(controller.postureLabel, '等待坐姿資料');
+
+      status = {
+        'online': true,
+        'active': true,
+        'mine': false,
+        'posture': null,
+      };
+      await controller.refreshFromServer();
+      expect(controller.postureCode, 'waiting_for_posture');
+      expect(controller.postureLabel, '使用中');
 
       for (final nextStatus in <Map<String, Object>?>[
         {'online': false, 'posture': 'left'},
