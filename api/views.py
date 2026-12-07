@@ -840,22 +840,35 @@ def agent_job_create(request):
     if error:
         return Response({'schema_error': error}, status=status.HTTP_400_BAD_REQUEST)
 
-    # 失敗的任務（例如 OpenAI 額度用完）不算進次數，使用者不會因為系統錯誤被扣次數
-    limited = _agent_quota_response(request.user, AgentJob.objects.filter(
-        user=request.user, created_at__gte=_today_start()).exclude(status=AgentJob.STATUS_FAILED).count())
-    if limited:
-        return limited
+    posture = request.data.get('posture', '')
+    user_message = (request.data.get('user_message') or '').strip()
+    # 同一人短時間內同坐姿、同文字再按一次（例如沒等回覆就關頁面又重問）：回傳那筆還在處理或剛完成的任務，
+    # 不再呼叫 OpenAI、也不多算一次；App 用同一個 job_id 查結果，不用改。
+    # 評測帳號（AGENT_DAILY_LIMIT_EXEMPT）會刻意重複同一題量一致性，不沿用
+    job = None
+    if request.user.username not in django_settings.AGENT_DAILY_LIMIT_EXEMPT:
+        job = AgentJob.objects.filter(
+            user=request.user, posture=posture, user_message=user_message,
+            created_at__gte=timezone.now() - timedelta(seconds=AGENT_REUSE_SECONDS),
+        ).exclude(status=AgentJob.STATUS_FAILED).order_by('-created_at').first()
+    reused = job is not None
 
-    job = AgentJob.objects.create(
-        user=request.user,
-        posture=request.data.get('posture', ''),
-        user_message=(request.data.get('user_message') or '').strip(),
-    )
+    if not reused:
+        # 失敗的任務（例如 OpenAI 額度用完）不算進次數，使用者不會因為系統錯誤被扣次數
+        limited = _agent_quota_response(request.user, AgentJob.objects.filter(
+            user=request.user, created_at__gte=_today_start()).exclude(status=AgentJob.STATUS_FAILED).count())
+        if limited:
+            return limited
+        job = AgentJob.objects.create(user=request.user, posture=posture, user_message=user_message)
     return Response({
         'job_id':   str(job.id),
         'status':   job.status,
         'poll_url': f'/api/agent/jobs/{job.id}',
+        'reused':   reused,
     }, status=status.HTTP_202_ACCEPTED)
+
+
+AGENT_REUSE_SECONDS = 300   # 5 分鐘內重複的提問沿用同一筆任務
 
 
 @api_view(['GET'])

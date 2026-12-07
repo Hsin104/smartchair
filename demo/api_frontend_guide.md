@@ -162,7 +162,8 @@
 ```
 - `posture` 必填：`normal`／`left`／`right`／`forward`／`recline`／`sedentary`（`empty` 不行）
 - `user_message` 選填，最多 500 字；沒填送空字串、`null` 或不帶都可以
-- 立即回應 202：`{"job_id": "...", "status": "queued", "poll_url": "/api/agent/jobs/<job_id>"}`
+- 立即回應 202：`{"job_id": "...", "status": "queued", "poll_url": "/api/agent/jobs/<job_id>", "reused": false}`
+- 5 分鐘內用同坐姿、同文字再送一次（例如沒等回覆就離開頁面又重按），回的是原本那筆任務（`reused`: true，`status` 可能已是 running／done），不會再呼叫 AI、也不多算次數；照樣用 `poll_url` 查結果即可
 - 沒入座或椅子不在線回 409：`{"error": "請先入座，等椅子偵測到坐姿後再取得 AI 建議。"}`（12/07 起；不建立任務，直接把 `error` 顯示給使用者即可）
 
 **2. 每 2 秒查一次** `GET /agent/jobs/<job_id>`

@@ -1,8 +1,10 @@
 """AI 建議每日次數上限，以及只有入座在線椅子時才能使用（POST /api/agent/jobs、POST /api/agent）。"""
 
+from datetime import timedelta
 from unittest import mock
 
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from api.models import AgentJob, Chair, ChairSession, User
@@ -26,7 +28,9 @@ class AgentDailyLimitTests(TestCase):
         return user, client
 
     def post(self, client):
-        return client.post('/api/agent/jobs', {'posture': 'left'}, format='json')
+        # 每次問不同的問題（相同問題 5 分鐘內會沿用同一筆任務，見 AgentRequiresSeatedTests）
+        self.n = getattr(self, 'n', 0) + 1
+        return client.post('/api/agent/jobs', {'posture': 'left', 'user_message': f'問題{self.n}'}, format='json')
 
     def test_third_request_is_rejected(self):
         _, client = self.client_for('alice')
@@ -53,6 +57,12 @@ class AgentDailyLimitTests(TestCase):
         _, client = self.client_for('eval_bot', seated=False)   # 評測帳號也不需要入座
         for _ in range(3):
             self.assertEqual(self.post(client).status_code, 202)
+
+    def test_exempt_user_same_question_not_reused(self):
+        user, client = self.client_for('eval_bot', seated=False)   # 評測會重複同一題量一致性
+        for _ in range(3):
+            client.post('/api/agent/jobs', {'posture': 'left'}, format='json')
+        self.assertEqual(AgentJob.objects.filter(user=user).count(), 3)
 
 
 @override_settings(AGENT_DAILY_LIMIT=20, AGENT_DAILY_LIMIT_EXEMPT=['eval_bot'])
@@ -92,6 +102,51 @@ class AgentRequiresSeatedTests(TestCase):
         with mock.patch('api.views.get_advice') as advice:
             self.assert_not_seated(self.post(url='/api/agent'))
             advice.assert_not_called()
+
+    def post_msg(self, posture='left', message=''):
+        return self.client.post('/api/agent/jobs', {'posture': posture, 'user_message': message}, format='json')
+
+    def test_repeat_request_reuses_job(self):
+        seat(self.user)
+        first = self.post_msg(message='脖子很痠')
+        again = self.post_msg(message='  脖子很痠 ')        # 前後空白不同也算同一個問題
+        self.assertEqual(again.status_code, 202)
+        self.assertEqual(again.data['job_id'], first.data['job_id'])
+        self.assertFalse(first.data['reused'])
+        self.assertTrue(again.data['reused'])
+        self.assertEqual(AgentJob.objects.count(), 1)
+
+    def test_done_job_is_reused_failed_is_not(self):
+        seat(self.user)
+        first = self.post_msg()
+        AgentJob.objects.update(status=AgentJob.STATUS_DONE)
+        self.assertEqual(self.post_msg().data['job_id'], first.data['job_id'])
+        AgentJob.objects.update(status=AgentJob.STATUS_FAILED)
+        self.assertNotEqual(self.post_msg().data['job_id'], first.data['job_id'])
+
+    def test_different_question_or_posture_or_old_job_creates_new(self):
+        seat(self.user)
+        first = self.post_msg(message='脖子很痠')
+        self.assertNotEqual(self.post_msg(message='腰很痠').data['job_id'], first.data['job_id'])
+        self.assertNotEqual(self.post_msg(posture='right', message='脖子很痠').data['job_id'], first.data['job_id'])
+        AgentJob.objects.update(created_at=timezone.now() - timedelta(minutes=6))
+        self.assertNotEqual(self.post_msg(message='脖子很痠').data['job_id'], first.data['job_id'])
+        self.assertEqual(AgentJob.objects.count(), 4)
+
+    @override_settings(AGENT_DAILY_LIMIT=1)
+    def test_reuse_not_blocked_by_daily_limit(self):
+        seat(self.user)
+        first = self.post_msg()
+        self.assertEqual(self.post_msg().data['job_id'], first.data['job_id'])   # 已達上限，但重複提問仍回原任務
+        self.assertEqual(self.post_msg(message='別的問題').status_code, 429)
+
+    def test_other_users_job_not_reused(self):
+        seat(self.user)
+        other = User.objects.create_user('other_u', password='pw-123456')
+        seat(other)
+        AgentJob.objects.create(user=other, posture='left')
+        self.post_msg()
+        self.assertEqual(AgentJob.objects.filter(user=self.user).count(), 1)
 
     def test_staff_not_required_to_sit(self):
         self.user.is_staff = True
