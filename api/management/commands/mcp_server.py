@@ -12,7 +12,7 @@ Physio Agent MCP Server 啟動指令。
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
-from api.mcp_server import mcp
+from api.mcp_server import mcp, preload_retriever
 
 
 class Command(BaseCommand):
@@ -24,6 +24,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f'啟動 Physio Agent MCP Server（Streamable HTTP）於 http://{host}:{port}/mcp ...'
         ))
+        preload_retriever()
         try:
             mcp.run(transport='streamable-http')
         except KeyboardInterrupt:

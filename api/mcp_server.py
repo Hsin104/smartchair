@@ -19,7 +19,9 @@ Agent 能做的是調整「椅子何時提醒」的參數，隨入座的中立�
 user_id 由 physio_agent 依提問者帶入並覆蓋 LLM 填的值，Agent 只能查詢、調整提問者本人的資料。
 """
 
+import asyncio
 import logging
+import threading
 from collections import Counter
 from pathlib import Path
 
@@ -52,6 +54,10 @@ mcp = FastMCP(
 )
 
 _retriever = None
+_retriever_lock = threading.Lock()   # 背景預載與第一次查詢可能同時進來，只載入一次
+EMBEDDING_MODEL = 'text-embedding-3-small'
+EMBEDDING_DIM = 1536                  # text-embedding-3-small 的固定維度（換模型要一起改）
+EMBEDDING_TIMEOUT_SECONDS = 30        # 網路卡住時明確失敗，不要一直等
 
 
 def _build_retriever():
@@ -59,7 +65,13 @@ def _build_retriever():
     global _retriever
     if _retriever is not None:
         return _retriever
+    with _retriever_lock:
+        if _retriever is None:
+            _retriever = _load_retriever()
+    return _retriever
 
+
+def _load_retriever():
     from langchain_community.document_loaders import DirectoryLoader, TextLoader
     from langchain_text_splitters import RecursiveCharacterTextSplitter
     from langchain_community.vectorstores import FAISS
@@ -69,8 +81,10 @@ def _build_retriever():
     if not api_key:
         raise ValueError('未設定 OPENAI_API_KEY，請確認 .env 檔案')
     embeddings = OpenAIEmbeddings(
-        model='text-embedding-3-small',
+        model=EMBEDDING_MODEL,
         api_key=api_key,
+        timeout=EMBEDDING_TIMEOUT_SECONDS,
+        max_retries=1,
     )
 
     vs = None
@@ -82,10 +96,10 @@ def _build_retriever():
         )
         # 舊 volume 可能還留著換 embedding 模型前建的索引（例如 Gemini 時期），維度對不上時 FAISS
         # 查詢只會丟出沒有訊息的 AssertionError，工具回傳空白錯誤很難排查，所以載入時先比對維度，
-        # 不符就捨棄舊索引重建
-        dim = len(embeddings.embed_query('dimension check'))
-        if vs.index.d != dim:
-            logger.warning(f'[MCP] FAISS 索引維度 {vs.index.d} 與目前 embedding 模型 {dim} 不符，重建索引')
+        # 不符就捨棄舊索引重建。維度用模型的固定值比對，不另外呼叫 OpenAI（12/07 主機網路慢時，
+        # 這次呼叫卡住 90 秒以上，連帶讓健康檢查失敗、mcp 被重啟）
+        if vs.index.d != EMBEDDING_DIM:
+            logger.warning(f'[MCP] FAISS 索引維度 {vs.index.d} 與目前 embedding 模型 {EMBEDDING_DIM} 不符，重建索引')
             vs = None
 
     if vs is None:
@@ -116,9 +130,21 @@ def _build_retriever():
     # lambda_mult 預設 0.5 時多樣性權重太高：知識庫擴充到 21 份後，相似度排第 4、第 6 的對應文獻
     # 會被排第 9 的無關文獻擠掉（查「站立工作時間建議」拿不到 sit_stand_desk.txt）。調到 0.8 以相關性為主，
     # 仍避免 4 段全來自同一份文獻。以評測記錄的查詢重放比較：0.5 時 144 次中漏 5 次，0.8 時全中
-    _retriever = vs.as_retriever(
+    return vs.as_retriever(
         search_type='mmr', search_kwargs={'k': 4, 'fetch_k': 10, 'lambda_mult': 0.8})
-    return _retriever
+
+
+def preload_retriever():
+    """mcp 啟動時在背景執行緒先載入索引（只讀磁碟、不呼叫 OpenAI），第一位使用者不用等載入。"""
+    def _run():
+        if not (FAISS_DIR / 'index.faiss').exists():
+            return      # 沒有索引時要呼叫 OpenAI 重建，留給第一次查詢時再做
+        try:
+            _build_retriever()
+            logger.info('[MCP] FAISS 向量庫已預先載入')
+        except Exception:
+            logger.exception('[MCP] 預先載入 FAISS 失敗，第一次查詢時會再試')
+    threading.Thread(target=_run, name='faiss-preload', daemon=True).start()
 
 
 # ── MCP Tools ─────────────────────────────────────────────────────────────────
@@ -176,8 +202,13 @@ def _keyword_pinned_docs(query: str, vs, docs: list) -> list:
 
 
 @mcp.tool()
-def search_knowledge_base(query: str) -> str:
+async def search_knowledge_base(query: str) -> str:
     """從外部醫學文獻知識庫搜尋坐姿、物理治療相關資訊。回答任何建議前必須先呼叫此工具。"""
+    # 查詢要呼叫 OpenAI embedding，放到背景執行緒做：等網路時 mcp 仍能回應健康檢查與其他請求
+    return await asyncio.to_thread(_search_knowledge_base, query)
+
+
+def _search_knowledge_base(query: str) -> str:
     retriever = _build_retriever()
     docs = _keyword_pinned_docs(query, retriever.vectorstore, retriever.invoke(query))
     if not docs:
