@@ -264,16 +264,14 @@ class ChairSyncController extends ChangeNotifier {
   void _applyPosturePayload(Map<String, dynamic> source) {
     final code = _postureCodeFrom(source);
     final backendDisplay = source['posture_display']?.toString().trim();
-    final displayName = code == 'empty'
+    final displayName = code == 'empty' || code == ApiService.waitingForPosture
         ? ApiService.toDisplayName(code)
-        : code == 'occupied'
-        ? '有人入座'
         : backendDisplay?.isNotEmpty == true
         ? backendDisplay!
         : code.isEmpty
         ? '等待同步'
         : ApiService.toDisplayName(code);
-    final score = code == 'occupied' ? 0 : ApiService.toScore(code);
+    final score = ApiService.toScore(code);
     final isSedentary =
         code == 'sedentary' ||
         displayName.contains('久坐') ||
@@ -285,7 +283,7 @@ class ChairSyncController extends ChangeNotifier {
     postureLabel = displayName;
     postureScore = score;
     isGoodPosture = code == 'normal' || displayName == '姿勢正常';
-    latestAdvice = code == 'empty' || code == 'occupied'
+    latestAdvice = code == 'empty' || code == ApiService.waitingForPosture
         ? ''
         : _cleanAdviceText(
             source['physio_advice']?.toString() ??
@@ -339,18 +337,20 @@ class ChairSyncController extends ChangeNotifier {
     ]) {
       final value = payload[key]?.toString().trim();
       if (value != null && value.isNotEmpty) {
+        if (occupied == true && value.toLowerCase() == 'no_data') {
+          return ApiService.waitingForPosture;
+        }
         final code = _normalizePostureCode(value);
         // 連線狀態本身無法代表是否有人入座。
         if ((key == 'status' || key == 'state') &&
-            ApiService.toDisplayName(code) == code &&
-            code != 'occupied') {
+            ApiService.toDisplayName(code) == code) {
           continue;
         }
         return code;
       }
     }
 
-    return occupied == true ? 'occupied' : 'empty';
+    return occupied == true ? ApiService.waitingForPosture : 'empty';
   }
 
   String _normalizePostureCode(String value) {
@@ -359,7 +359,7 @@ class ChairSyncController extends ChangeNotifier {
       case 'seated':
       case 'sitting':
       case '有人入座':
-        return 'occupied';
+        return ApiService.waitingForPosture;
       case 'unoccupied':
       case 'empty':
       case 'none':

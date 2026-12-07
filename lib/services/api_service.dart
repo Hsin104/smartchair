@@ -38,6 +38,10 @@ class ChairBattery {
 }
 
 class ApiService {
+  static const _statusRequestTimeout = Duration(seconds: 15);
+  static const _aiReplySlow = 'AI 回覆較慢，請稍後再按一次取得結果';
+  static const waitingForPosture = 'waiting_for_posture';
+
   // 可透過 --dart-define=API_BASE_URL=... 覆蓋，避免寫死在程式中
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
@@ -67,6 +71,7 @@ class ApiService {
     'recline': '過度後仰',
     'sedentary': '久坐未動',
     'empty': '無人就坐',
+    waitingForPosture: '等待坐姿資料',
   };
 
   static const Map<String, int> _scores = {
@@ -77,6 +82,7 @@ class ApiService {
     'recline': 72,
     'sedentary': 66,
     'empty': 0,
+    waitingForPosture: 0,
   };
 
   static const Map<String, String> _risks = {
@@ -534,6 +540,7 @@ class ApiService {
     })
   >
   getAdvice(String postureCode, {String userMessage = ''}) async {
+    var timeoutMessage = '送出 AI 任務逾時，未收到伺服器確認。';
     try {
       if (!await isLoggedIn()) {
         return (
@@ -547,16 +554,19 @@ class ApiService {
       }
 
       final safeMessage = userMessage.trim();
-      final submitRes = await http.post(
-        _buildApiUri('agent/jobs'),
-        headers: await _headers(auth: true),
-        body: jsonEncode({
-          'posture': postureCode.trim(),
-          'user_message': safeMessage.length > 500
-              ? safeMessage.substring(0, 500)
-              : safeMessage,
-        }),
-      );
+      final headers = await _headers(auth: true);
+      final submitRes = await http
+          .post(
+            _buildApiUri('agent/jobs'),
+            headers: headers,
+            body: jsonEncode({
+              'posture': postureCode.trim(),
+              'user_message': safeMessage.length > 500
+                  ? safeMessage.substring(0, 500)
+                  : safeMessage,
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
 
       final submitData = _decodeJsonMap(submitRes.body);
       if (submitRes.statusCode != 202) {
@@ -584,11 +594,17 @@ class ApiService {
         );
       }
 
-      while (true) {
-        final resultRes = await http.get(
-          _buildApiUri('agent/jobs/$jobId'),
-          headers: await _headers(auth: true),
-        );
+      const pollLimit = Duration(seconds: 180);
+      const pollInterval = Duration(seconds: 2);
+      final watch = Stopwatch()..start();
+      while (watch.elapsed < pollLimit) {
+        final remaining = pollLimit - watch.elapsed;
+        timeoutMessage = remaining <= _statusRequestTimeout
+            ? _aiReplySlow
+            : '查詢 AI 任務狀態逾時，請稍後再試。';
+        final resultRes = await http
+            .get(_buildApiUri('agent/jobs/$jobId'), headers: headers)
+            .timeout(_shorterDuration(remaining, _statusRequestTimeout));
         final data = _decodeJsonMap(resultRes.body);
         final status = data?['status']?.toString().toLowerCase();
 
@@ -627,8 +643,27 @@ class ApiService {
             recommendedExercises: const <Map<String, dynamic>>[],
           );
         }
-        await Future<void>.delayed(const Duration(seconds: 2));
+        await Future<void>.delayed(
+          _shorterDuration(pollLimit - watch.elapsed, pollInterval),
+        );
       }
+      return (
+        success: false,
+        advice: '',
+        message: _aiReplySlow,
+        postureDisplay: null,
+        posture: null,
+        recommendedExercises: const <Map<String, dynamic>>[],
+      );
+    } on TimeoutException {
+      return (
+        success: false,
+        advice: '',
+        message: timeoutMessage,
+        postureDisplay: null,
+        posture: null,
+        recommendedExercises: const <Map<String, dynamic>>[],
+      );
     } catch (error, stackTrace) {
       debugPrint('AI 建議 API 發生錯誤：$error\n$stackTrace');
       return (
@@ -641,6 +676,9 @@ class ApiService {
       );
     }
   }
+
+  static Duration _shorterDuration(Duration first, Duration second) =>
+      first < second ? first : second;
 
   static String? _agentError(Map<String, dynamic>? data) {
     final error = data?['error'];
@@ -1074,11 +1112,13 @@ class ApiService {
   static Future<({bool success, bool calibrated, String message})>
   chairCheckin({required String deviceId}) async {
     try {
-      final res = await http.post(
-        _buildApiUri('chair/checkin'),
-        headers: await _headers(auth: true),
-        body: jsonEncode({'device_id': deviceId}),
-      );
+      final res = await http
+          .post(
+            _buildApiUri('chair/checkin'),
+            headers: await _headers(auth: true),
+            body: jsonEncode({'device_id': deviceId}),
+          )
+          .timeout(const Duration(seconds: 60));
       final data = _decodeJsonMap(res.body);
       if (res.statusCode >= 200 && res.statusCode < 300) {
         await saveChairId(deviceId);
@@ -1093,6 +1133,17 @@ class ApiService {
         calibrated: false,
         message: _extractMessage(data, '入座失敗：${res.statusCode}'),
       );
+    } on TimeoutException {
+      final status = await getChairStatus(deviceId: deviceId);
+      if (status?['mine'] == true) {
+        await saveChairId(deviceId);
+        return (
+          success: true,
+          calibrated: status?['calibrated'] == true,
+          message: '入座成功',
+        );
+      }
+      return (success: false, calibrated: false, message: '入座逾時，未能確認入座狀態。');
     } catch (error) {
       return (success: false, calibrated: false, message: '入座失敗：$error');
     }
@@ -1101,10 +1152,10 @@ class ApiService {
   static Future<({bool success, String message, bool calibrated, int? samples})>
   calibrateChairAuto() async {
     try {
-      final startRes = await http.post(
-        _buildApiUri('chair/calibration'),
-        headers: await _headers(auth: true),
-      );
+      final headers = await _headers(auth: true);
+      final startRes = await http
+          .post(_buildApiUri('chair/calibration'), headers: headers)
+          .timeout(const Duration(seconds: 60));
 
       var data = _decodeJsonMap(startRes.body);
       if (startRes.statusCode != 202) {
@@ -1116,12 +1167,18 @@ class ApiService {
         );
       }
 
-      while (true) {
-        await Future<void>.delayed(const Duration(seconds: 1));
-        final statusRes = await http.get(
-          _buildApiUri('chair/calibration'),
-          headers: await _headers(auth: true),
+      const pollLimit = Duration(seconds: 60);
+      const pollInterval = Duration(seconds: 1);
+      final watch = Stopwatch()..start();
+      while (watch.elapsed < pollLimit) {
+        await Future<void>.delayed(
+          _shorterDuration(pollLimit - watch.elapsed, pollInterval),
         );
+        final remaining = pollLimit - watch.elapsed;
+        if (remaining <= Duration.zero) break;
+        final statusRes = await http
+            .get(_buildApiUri('chair/calibration'), headers: headers)
+            .timeout(_shorterDuration(remaining, _statusRequestTimeout));
         data = _decodeJsonMap(statusRes.body);
         final status = data?['status']?.toString().toLowerCase();
         if (statusRes.statusCode == 200 && status == 'done') {
@@ -1149,6 +1206,19 @@ class ApiService {
           );
         }
       }
+      return (
+        success: false,
+        message: '校準逾時，請稍後再試。',
+        calibrated: false,
+        samples: null,
+      );
+    } on TimeoutException {
+      return (
+        success: false,
+        message: '校準逾時，請稍後再試。',
+        calibrated: false,
+        samples: null,
+      );
     } catch (error) {
       return (
         success: false,
@@ -1185,7 +1255,7 @@ class ApiService {
             ),
             headers: await _headers(auth: true),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(_statusRequestTimeout);
 
       if (res.statusCode == 200) {
         return jsonDecode(res.body) as Map<String, dynamic>;

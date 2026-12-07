@@ -304,8 +304,10 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
-    final hasData = _postureCode.isNotEmpty &&
-        _postureCode != 'empty' && _postureCode != 'occupied';
+    final hasData =
+        _postureCode.isNotEmpty &&
+        _postureCode != 'empty' &&
+        _postureCode != ApiService.waitingForPosture;
     final isGood = _postureCode == 'normal';
 
     return SingleChildScrollView(

@@ -63,6 +63,11 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
     }
   }
 
+  bool _hasPostureForAdvice(String code) =>
+      code.isNotEmpty &&
+      code != 'empty' &&
+      code != ApiService.waitingForPosture;
+
   Future<void> _requestAgentAdvice(String postureCode) async {
     if (_isFetchingAdvice) return;
 
@@ -73,7 +78,7 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
       return;
     }
 
-    if (postureCode.isEmpty) {
+    if (!_hasPostureForAdvice(postureCode)) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('目前尚未取得姿勢資料，請稍後再試。')));
@@ -544,7 +549,9 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
                     SizedBox(
                       width: double.infinity,
                       child: FilledButton.icon(
-                        onPressed: _isFetchingAdvice
+                        onPressed:
+                            _isFetchingAdvice ||
+                                !_hasPostureForAdvice(postureCode)
                             ? null
                             : () => _requestAgentAdvice(postureCode),
                         icon: _isFetchingAdvice
