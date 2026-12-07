@@ -739,6 +739,24 @@ def _today_start():
     return timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+NOT_SEATED_ERROR = '請先入座，等椅子偵測到坐姿後再取得 AI 建議。'
+
+
+def _agent_requires_seated(request):
+    """
+    AI 建議只開放給正坐在在線椅子上的使用者（12/07 需求）：沒入座、椅子不在線都回 409，不建立任務、不呼叫 OpenAI。
+    坐姿本身由 AGENT_SCHEMA 限定為六種真正的坐姿（無人就坐等會被拒絕）。
+    管理員帳號（is_staff）與評測帳號（AGENT_DAILY_LIMIT_EXEMPT，預設 eval_bot）不受限，供評測與壓力測試使用；
+    週報由後端直接呼叫 Agent，不經過這裡。
+    """
+    if request.user.is_staff or request.user.username in django_settings.AGENT_DAILY_LIMIT_EXEMPT:
+        return None
+    session = user_session(request.user)
+    if not session or not session.chair or not is_online(session.chair):
+        return Response({'error': NOT_SEATED_ERROR}, status=status.HTTP_409_CONFLICT)
+    return None
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def agent_advice(request):
@@ -761,6 +779,9 @@ def agent_advice(request):
     也不會在回覆裡引用影片連結，避免 LLM 複述連結時打錯字，也不用多一輪
     LLM 呼叫拖慢回應速度。
     """
+    not_seated = _agent_requires_seated(request)
+    if not_seated:
+        return not_seated
     error = validate_request(request.data, AGENT_SCHEMA)
     if error:
         return Response({'schema_error': error}, status=status.HTTP_400_BAD_REQUEST)
@@ -812,6 +833,9 @@ def agent_job_create(request):
     這支 API 只把請求存成一筆任務，不等 OpenAI，所以回應時間是毫秒等級；
     實際由 agent_worker 以 async/await 同時處理多筆任務，App 之後用 poll_url 查詢結果。
     """
+    not_seated = _agent_requires_seated(request)
+    if not_seated:
+        return not_seated
     error = validate_request(request.data, AGENT_SCHEMA)
     if error:
         return Response({'schema_error': error}, status=status.HTTP_400_BAD_REQUEST)

@@ -163,6 +163,7 @@
 - `posture` 必填：`normal`／`left`／`right`／`forward`／`recline`／`sedentary`（`empty` 不行）
 - `user_message` 選填，最多 500 字；沒填送空字串、`null` 或不帶都可以
 - 立即回應 202：`{"job_id": "...", "status": "queued", "poll_url": "/api/agent/jobs/<job_id>"}`
+- 沒入座或椅子不在線回 409：`{"error": "請先入座，等椅子偵測到坐姿後再取得 AI 建議。"}`（12/07 起；不建立任務，直接把 `error` 顯示給使用者即可）
 
 **2. 每 2 秒查一次** `GET /agent/jobs/<job_id>`
 
