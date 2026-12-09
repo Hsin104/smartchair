@@ -234,10 +234,10 @@ GPIO18 / GPIO19 ── 燈條 DIN
 3. 開發板選 **ESP32 Dev Module**，用 USB 連接、選擇對應的 COM 埠，按上傳。
 4. 開啟序列埠監控視窗（115200 baud），確認：
    - `ADS1115 #1(0x48)=OK #2(0x49)=OK #3(0x4A)=OK`
-   - `device_id: chair_XXXXXX`（每張椅子依 WiFi MAC 自動產生，**記下來**）
+   - `device_id: chair_001`（由 `.ino` 的 `CHAIR_NUMBER` 設定，每張椅子要不同）
    - `MQTT 已連線`
    - 燈條開機會依序亮 紅 → 綠 → 藍 各 0.2 秒（自我測試）
-5. 之後可用 **WiFi（OTA）** 燒錄：電腦與椅子在同一個 WiFi，Arduino IDE 連接埠選 `chair-xxxxxx`，上傳時輸入 `OTA_PASSWORD`。
+5. 之後可用 **WiFi（OTA）** 燒錄：電腦與椅子在同一個 WiFi，Arduino IDE 連接埠選 `chair-001`，上傳時輸入 `OTA_PASSWORD`。
 
 ---
 
@@ -276,7 +276,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r receiver\requirements.txt
 Copy-Item receiver\.env.example receiver\.env
 # 編輯 receiver\.env，填入 MQTT_BROKER / MQTT_USER / MQTT_PASS；
-# 只看某一張椅子時填 CHAIR_DEVICE_ID=chair_XXXXXX
+# 只看某一張椅子時填 CHAIR_DEVICE_ID=chair_001
 .\.venv\Scripts\python.exe receiver\pose_demo.py
 ```
 
@@ -296,7 +296,7 @@ Copy-Item receiver\.env.example receiver\.env
 | 有人坐 | S1～S8 的 norm 總和 ≥ 8 |
 | 重心 | 左右只用坐墊 S1～S8；前後另加入椅背 S9～S11（往後靠時重量壓在椅背上） |
 | 正常範圍 | 以中立點為圓心、半徑 0.055 的範圍內 |
-| 各方向判定範圍 | 半徑 × 倍率：後仰 0.65、左右傾 0.8、前傾 1.1（倍率越小越容易判定） |
+| 各方向判定範圍 | 半徑 × 倍率：後仰 0.75、左右傾 0.8、前傾 1.1（倍率越小越容易判定） |
 | 防抖 | 同一姿勢需連續 1 秒才確認 |
 | 姿勢種類 | `normal`、`left_lean`、`right_lean`、`forward_lean`、`backward_lean`、`no_occupancy` |
 
@@ -408,13 +408,13 @@ Topic 一覽：
 
 | 參數 | 目前值 | 說明 |
 |---|---|---|
-| `SITTING_LIMIT_MIN` | 30 | 久坐上限（分鐘） |
+| `SITTING_LIMIT_MIN` | 30 | 久坐上限（分鐘） ；可被 config 的 `profile` 暫時改成 20～60，見 MQTT資料說明.md 第 10.1 節 |
 | `SEDENTARY_REPEAT_MS` | 5 分鐘 | 久坐重複提醒間隔 |
 | `LEAVE_RESET_MS` | 30 秒 | 離座多久算真正起身 |
 | `POSTURE_DURATION_MS` | 400 / 700 / 1000 | 壞坐姿 1～3 級震動時長（ms） |
 | `SEDENTARY_DURATION_MS` | 1500 | 久坐提醒震動時長（ms） |
 | `DEFAULT_NORMAL_RADIUS` | 0.055 | 正常範圍半徑，越小越嚴格 |
-| `BACKWARD_RADIUS_SCALE` | 0.65 | 後仰判定倍率，越小越容易判定 |
+| `BACKWARD_RADIUS_SCALE` | 0.75 | 後仰判定倍率，越小越容易判定 |
 | `LATERAL_RADIUS_SCALE` | 0.8 | 左右傾判定倍率 |
 | `FORWARD_RADIUS_SCALE` | 1.1 | 前傾判定倍率 |
 | `BACKREST_Y_WEIGHT` | 1.5 | 椅背壓力在前後重心的權重 |

@@ -121,13 +121,13 @@ ADS1115 位址：#1 `0x48`、#2 `0x49`、#3 `0x4A`；增益 `GAIN_ONE`，取樣�
 |---|---|
 | Broker | EMQX Cloud（`secrets.h` 的 `MQTT_BROKER`） |
 | Port | `8883`（TLS） |
-| `device_id` | `chair_` ＋ WiFi MAC 後 6 碼，例如 `chair_A1B2C3`；**開機時印在序列埠，請貼在椅子上** |
-| MQTT Client ID | `esp32-` ＋ 同 6 碼 |
-| OTA 主機名 | `chair-` ＋ 同 6 碼（小寫） |
+| `device_id` | `chair_` ＋ 三位數椅子編號，例如 `chair_001`，由韌體的 `CHAIR_NUMBER` 設定 |
+| MQTT Client ID | `esp32-` ＋ WiFi MAC 後 6 碼 |
+| OTA 主機名 | `chair-` ＋ 椅子編號，例如 `chair-001` |
 | Keep-alive | 15 秒 |
 | 遺囑（LWT） | 斷線時 broker 自動在 `chair/{device_id}/online` 發 retained `{"device_id":"…","online":false}` |
 
-量產燒同一份韌體即可，每張椅子的 ID 自動不同。
+每張椅子燒錄前把 `CHAIR_NUMBER` 改成不同的數字，編號重複會互相干擾。
 
 ### 時間 `ts`
 
@@ -159,7 +159,7 @@ ADS1115 位址：#1 `0x48`、#2 `0x49`、#3 `0x4A`；增益 `GAIN_ONE`，取樣�
 
 ```json
 {
-  "device_id": "chair_A1B2C3",
+  "device_id": "chair_001",
   "ts": 1794556800,
   "seq": 812,
   "type": "change",
@@ -232,10 +232,10 @@ ADS1115 位址：#1 `0x48`、#2 `0x49`、#3 `0x4A`；增益 `GAIN_ONE`，取樣�
 
 1. S1–S8 的 `norm` 總和 < 8 → `no_occupancy`
 2. 算重心：`center_x` 用 S1–S8 加權；`center_y` 用 S1–S8 **加上椅背 S9–S11** 加權（往後靠時重量壓在椅背上，只看坐墊的話重心幾乎不會往後移）
-3. 重心與中立點距離 < `normal_radius` → `normal`。各方向範圍不同：後仰 0.65 倍（最容易判定）、左右傾 0.8 倍、前傾 1.1 倍（最嚴格）
+3. 重心與中立點距離 < `normal_radius` → `normal`。各方向範圍不同：後仰 0.75 倍（最容易判定）、左右傾 0.8 倍、前傾 1.1 倍（最嚴格）
 4. 否則比較左右與前後偏移，偏比較多的方向就是結果
 
-可調參數：`BACKREST_Y_WEIGHT`（椅背在前後重心的權重，預設 1.5，0 = 只看坐墊）、`BACKWARD_RADIUS_SCALE`（後仰，預設 0.65）、`LATERAL_RADIUS_SCALE`（左右傾，預設 0.8）、`FORWARD_RADIUS_SCALE`（前傾，預設 1.1），倍率越小越容易判定。椅背 S9–S11 背後沒有支撐、受力小，`adcMax`：S9（下）、S11（上）為 14000，S10（中間）較難受力為 5000（坐墊為 20500）。
+可調參數：`BACKREST_Y_WEIGHT`（椅背在前後重心的權重，預設 1.5，0 = 只看坐墊）、`BACKWARD_RADIUS_SCALE`（後仰，預設 0.75）、`LATERAL_RADIUS_SCALE`（左右傾，預設 0.8）、`FORWARD_RADIUS_SCALE`（前傾，預設 1.1），倍率越小越容易判定。椅背 S9–S11 背後沒有支撐、受力小，`adcMax`：S9（下）、S11（上）為 14000，S10（中間）較難受力為 5000（坐墊為 20500）。
 
 | `label` | 意義 |
 |---|---|
@@ -362,6 +362,34 @@ s         = (左扶手 +leanLeft／右扶手 −leanLeft) + leanFront × p，限
 - **只存在 RAM**，不寫快閃記憶體；斷網開機用幾何中心（0.5、0.4425、0.055）。
 - 使用個人值時，**連續 30 秒沒人坐會自動退回預設值**，並送 `neutral_reset`，避免下一個人用到前一個人的值。
 
+**個人化提醒設定（韌體 v2.1.0 起，`profile` 欄位，選填）**——Physio Agent 經後端調整「怎麼提醒」，「什麼時候震動」仍由椅子本地判斷：
+
+```json
+{"cmd": "set_neutral", "neutral_x": 0.512, "neutral_y": 0.47, "normal_radius": 0.055, "source": "user",
+ "profile": {"sitting_limit_min": 25, "alert_delay_sec": 8,
+             "radius_scale": {"forward": 0.88, "recline": 0.6, "side": 0.64}}}
+```
+
+| 欄位 | 範圍 | 韌體預設 | 對應 |
+|---|---|---|---|
+| `sitting_limit_min` | 20～60 | 30 | 久坐上限（分鐘） |
+| `alert_delay_sec` | 5～30 | 10 | 壞坐姿第 1 次提醒；第 2、3 次固定在其後 **+15 秒、+35 秒**（預設 10／25／45 秒） |
+| `radius_scale.forward` | 預設的 0.7～1.3 倍 | 1.1 | 前傾方向的判定尺度（越小越嚴格） |
+| `radius_scale.recline` | 預設的 0.7～1.3 倍 | 0.75 | 後仰方向 |
+| `radius_scale.side` | 預設的 0.7～1.3 倍 | 0.8 | 左右側傾 |
+
+- 沒有 `profile`、或少了某一項 → 該項用韌體預設值（舊版後端訊息照常運作）。
+- 中立點或 profile **任一項**不是數字或超出範圍 → 整則 `config_rejected`（`reason: "out_of_range"`、`field` 例如 `"profile.sitting_limit_min"`），**中立點也不套用**，維持目前設定。
+- 套用成功回 `config_applied`，附 `profile`（實際套用的值）；設定**有變動**時燈條藍色閃 1.5 秒（重送相同設定不閃）。
+- 每筆 pressure 的 `sitting.limit_min` 顯示目前生效的值；把上限調高到超過目前已坐時間時，已觸發的久坐提醒會解除。
+- 只存在 RAM；斷網開機用預設值。**連續 30 秒沒人坐也會退回預設值**（與個人中立點一起），並送 `neutral_reset`（附 `profile`）。
+
+```json
+{"event": "config_applied", "cmd": "set_neutral", "neutral_x": 0.5120, "neutral_y": 0.4700, "normal_radius": 0.055,
+ "profile": {"sitting_limit_min": 25, "alert_delay_sec": 8, "radius_scale": {"forward": 0.880, "recline": 0.600, "side": 0.640}}}
+{"event": "config_rejected", "cmd": "set_neutral", "reason": "out_of_range", "field": "profile.sitting_limit_min"}
+```
+
 ### 10.2 `chair/{id}/calibration/cmd`
 
 ```json
@@ -380,13 +408,13 @@ s         = (左扶手 +leanLeft／右扶手 −leanLeft) + leanFront × p，限
 | `event` | 時機 | 其他欄位 |
 |---|---|---|
 | `mqtt_connected` | 連上 MQTT | `message` |
-| `hardware_report` | 連上 MQTT | `fw`、`ads`、`sensor_detected`、`sensor_state`、`motor_layout`、`sitting_limit_min`、`sample_hz` |
+| `hardware_report` | 連上 MQTT | `fw`、`ads`、`sensor_detected`、`sensor_state`、`motor_layout`、`sitting_limit_min`、`default_sitting_limit_min`、`profile_supported`、`sample_hz` |
 | `sensor_state_changed` | 任一感測器狀態改變 | `sensor_detected`、`sensor_state` |
 | `posture_reminder` | 壞坐姿震動時 | `message`（姿勢）、`motors`、`intensity`、`vibration_ms`、`level`、`duration_s`（壞坐姿已持續秒數） |
 | `sedentary_reminder` | 久坐震動時 | `sitting_min`、`limit_min`、`motors`、`intensity` |
 | `left_seat` | 離座滿 30 秒 | `sitting_min`、`sitting_s` |
-| `config_applied` / `config_rejected` | 收到 config | `cmd`、中立點數值或 `reason` |
-| `neutral_reset` | 離座後退回預設中立點 | `reason`、中立點數值 |
+| `config_applied` / `config_rejected` | 收到 config | `cmd`、中立點數值、`profile`；拒絕時 `reason`、`field` |
+| `neutral_reset` | 離座後退回預設中立點／提醒設定 | `reason`、中立點數值、`profile` |
 | `calibration_started` / `calibrated` / `calibration_failed` | 校正 | `request_id` 等 |
 | `safety_timeout` | 馬達異常強制停機 | `message` |
 
@@ -399,7 +427,7 @@ s         = (左扶手 +leanLeft／右扶手 −leanLeft) + leanFront × p，限
 ### `chair/{id}/vibration/state`
 
 ```json
-{"device_id": "chair_A1B2C3", "ts": 1794556800, "event": "motor_changed", "cmd_id": "none",
+{"device_id": "chair_001", "ts": 1794556800, "event": "motor_changed", "cmd_id": "none",
  "motors": [{"id": 1, "pin": 14, "running": true, "intensity": 42, "remaining_ms": 120}, ...]}
 ```
 
@@ -418,7 +446,7 @@ s         = (左扶手 +leanLeft／右扶手 −leanLeft) + leanFront × p，限
 ### `chair/{id}/vibration/ack`
 
 ```json
-{"device_id": "chair_A1B2C3", "ts": 1794556800, "cmd_id": "test-001", "status": "ok", "message": "scheduled"}
+{"device_id": "chair_001", "ts": 1794556800, "cmd_id": "test-001", "status": "ok", "message": "scheduled"}
 ```
 
 `message`：`scheduled`、`all_motors_stopped`、`no_valid_motor_command`、`invalid_json`。

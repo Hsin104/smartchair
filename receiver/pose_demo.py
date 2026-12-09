@@ -1,7 +1,7 @@
 # 功能：顯示椅子即時姿勢、重心、感測器壓力、久坐計時、事件紀錄、馬達與 LED 燈條狀態（對應韌體 v2）。
 # 啟動方式（在專案根目錄執行）：
 #   .\.venv\Scripts\python.exe .\感測器配置\receiver\pose_demo.py
-# .env 可設定 CHAIR_DEVICE_ID=chair_A1B2C3 只看一張椅子；不設定則接收所有椅子，可在畫面上方切換。
+# .env 可設定 CHAIR_DEVICE_ID=chair_001 只看一張椅子；不設定則接收所有椅子，可在畫面上方切換。
 import colorsys
 import json
 import os
@@ -26,7 +26,7 @@ MQTT_BROKER = os.getenv("MQTT_BROKER", "d8806e09.ala.eu-central-1.emqxsl.com")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "8883"))
 MQTT_USER = os.getenv("MQTT_USER")
 MQTT_PASS = os.getenv("MQTT_PASS")
-# 韌體 v2 起 topic 為 chair/{device_id}/...，device_id 開機時印在序列埠（例如 chair_A1B2C3）。
+# 韌體 v2 起 topic 為 chair/{device_id}/...，device_id 開機時印在序列埠（例如 chair_001）。
 CHAIR_DEVICE_ID = os.getenv("CHAIR_DEVICE_ID") or "+"
 SUBSCRIBE_TOPICS = [
     f"chair/{CHAIR_DEVICE_ID}/pressure",
@@ -53,7 +53,7 @@ LEDS_PER_STRIP = 35
 LED_MIN_PCT, LED_BASE_PCT, LED_MAX_PCT = 20, 50, 80
 LED_LEAN_FULL_RADII = 1.0
 LED_DEADZONE_RADII = 0.5     # 與韌體相同：不反應區
-BACKWARD_RADIUS_SCALE = 0.65  # 與韌體相同（倍率越小越容易判定）
+BACKWARD_RADIUS_SCALE = 0.75  # 與韌體相同（倍率越小越容易判定）
 LATERAL_RADIUS_SCALE = 0.8    # 與韌體相同
 FORWARD_RADIUS_SCALE = 1.1    # 與韌體相同
 LED_SMOOTH_ALPHA = 0.3

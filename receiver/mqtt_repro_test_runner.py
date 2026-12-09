@@ -30,10 +30,10 @@ MQTT_PASS = os.getenv("MQTT_PASS")
 if not MQTT_USER or not MQTT_PASS:
     raise RuntimeError("Missing MQTT_USER / MQTT_PASS in .env. Copy .env.example to .env and fill your values.")
 
-# 韌體 v2 起 topic 為 chair/{device_id}/...，device_id 開機時印在序列埠（例如 chair_A1B2C3）
+# 韌體 v2 起 topic 為 chair/{device_id}/...，device_id 開機時印在序列埠（例如 chair_001）
 CHAIR_DEVICE_ID = os.getenv("CHAIR_DEVICE_ID")
 if not CHAIR_DEVICE_ID and not os.getenv("MQTT_TOPIC_CMD"):
-    raise RuntimeError("Missing CHAIR_DEVICE_ID in .env (e.g. CHAIR_DEVICE_ID=chair_A1B2C3, printed on ESP32 serial at boot).")
+    raise RuntimeError("Missing CHAIR_DEVICE_ID in .env (e.g. CHAIR_DEVICE_ID=chair_001, printed on ESP32 serial at boot).")
 MQTT_TOPIC_CMD = os.getenv("MQTT_TOPIC_CMD", f"chair/{CHAIR_DEVICE_ID}/vibration/cmd")
 MQTT_TOPIC_ACK = os.getenv("MQTT_TOPIC_ACK", f"chair/{CHAIR_DEVICE_ID}/vibration/ack")
 MQTT_TOPIC_STATE = os.getenv("MQTT_TOPIC_STATE", f"chair/{CHAIR_DEVICE_ID}/vibration/state")

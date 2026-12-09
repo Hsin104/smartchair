@@ -9,7 +9,7 @@
 
 | 項目 | 你的規格 | 椅子實際做法 | 請你 |
 |---|---|---|---|
-| 久坐上限 | 5 分鐘 | **30 分鐘**（WHO 建議，正式值）；展示時可能暫改 5 | 從 `hardware_report.sitting_limit_min` 或 pressure 的 `sitting.limit_min` 讀，不要寫死 |
+| 久坐上限 | 5 分鐘 | **30 分鐘**（WHO 建議，正式值）；可由 config 的 `profile.sitting_limit_min` 調成 20～60 | 從 `hardware_report.sitting_limit_min` 或 pressure 的 `sitting.limit_min` 讀，不要寫死 |
 | 離線判斷 | 15 秒沒收到 pressure | 改用 **MQTT 遺囑（LWT）**，見第三節 | 訂閱 `chair/+/online` |
 | 「有變動」的定義 | label 變或 norm 差 ≥ 10 | 另加：**重心移動 ≥ 0.035** | 不用改，知道就好 |
 | 取樣頻率 | 50 Hz | **25 Hz**（校正 5 秒約 125 筆） | 不用改 |
@@ -40,7 +40,7 @@
 
 ## 二、Topic
 
-`{device_id}` = `chair_` ＋ WiFi MAC 後 6 碼，例如 `chair_A1B2C3`（每張椅子自動不同）。
+`{device_id}` = `chair_` ＋ 三位數椅子編號，例如 `chair_001`（燒錄時由韌體的 `CHAIR_NUMBER` 設定）。
 
 | Topic | 方向 | 內容 |
 |---|---|---|
@@ -59,8 +59,8 @@
 
 ## 三、在線判斷（LWT）
 
-- 椅子連線時：`chair/{id}/online` ← `{"device_id":"chair_A1B2C3","online":true,"fw":"2.0.0"}`（retained）
-- 椅子斷線（含斷電、斷網）：broker 在約 **20～25 秒內**（keep-alive 15 秒 × 1.5）自動發 `{"device_id":"chair_A1B2C3","online":false}`（retained）
+- 椅子連線時：`chair/{id}/online` ← `{"device_id":"chair_001","online":true,"fw":"2.0.0"}`（retained）
+- 椅子斷線（含斷電、斷網）：broker 在約 **20～25 秒內**（keep-alive 15 秒 × 1.5）自動發 `{"device_id":"chair_001","online":false}`（retained）
 
 因為是 retained，後端一訂閱就知道每張椅子目前在不在線。
 
@@ -70,7 +70,7 @@
 
 ```json
 {
-  "device_id": "chair_A1B2C3",
+  "device_id": "chair_001",
   "ts": 1794556800,
   "seq": 812,
   "type": "change",
@@ -106,7 +106,7 @@
 | `seq` | 每筆加 1。**跳號** = 漏封包或斷網期間沒送；**變小** = 椅子重開機（從 1 開始） |
 | `norm` | 長度 11，索引 0 = S1 … 10 = S11，0～100，已做平滑。順序與座標跟之前一樣 |
 | `pose.label` | `normal`／`left_lean`／`right_lean`／`forward_lean`／`backward_lean`／`no_occupancy`。需連續 1 秒相同才會改變，所以比動作晚約 1 秒 |
-| `pose.center_*` | 即時重心（0～1，x 小 = 左，y 小 = 後）。`center_x` 只算坐墊；`center_y` 連椅背 S9～S11 一起算（往後靠才判得出後仰）。判定範圍是綠環半徑乘上各方向倍率：後仰 0.65、左右傾 0.8、前傾 1.1。label 有 1 秒確認期，這段時間紅點出了綠環、label 仍是 `normal` 屬正常 |
+| `pose.center_*` | 即時重心（0～1，x 小 = 左，y 小 = 後）。`center_x` 只算坐墊；`center_y` 連椅背 S9～S11 一起算（往後靠才判得出後仰）。判定範圍是綠環半徑乘上各方向倍率：後仰 0.75、左右傾 0.8、前傾 1.1。label 有 1 秒確認期，這段時間紅點出了綠環、label 仍是 `normal` 屬正常 |
 | `pose.neutral_*`、`normal_radius` | 椅子目前使用的中立點，可以拿來確認你送的 `set_neutral` 有沒有生效 |
 | 其他 `pose` 欄位 | 意義與之前相同 |
 | `sitting.active` | 是否在一段坐著的期間（短暫離座 30 秒內仍算） |
@@ -129,7 +129,35 @@
 
   **請你配合**：
   1. 收到 `left_seat` 或 `neutral_reset` 後，把 `chair/{id}/config` 的 retained 換成 `reset_neutral`，不然椅子重開機會拿到上一個人的值。
-  2. 同一個使用者再坐下時（pressure 的 label 從 `no_occupancy` 變成有人坐），重送一次 `set_neutral`。
+  2. 同一個使用者再坐下時（pressure 的 label 從 `no_occupancy` 變成有人坐），重送一次 `set_neutral`（連同 `profile`）。
+
+**個人化提醒設定（韌體 v2.1.0 起，`profile` 欄位，選填）**——Physio Agent 經後端調整「怎麼提醒」，「什麼時候震動」仍由椅子本地判斷：
+
+```json
+{"cmd": "set_neutral", "neutral_x": 0.512, "neutral_y": 0.47, "normal_radius": 0.055, "source": "user",
+ "profile": {"sitting_limit_min": 25, "alert_delay_sec": 8,
+             "radius_scale": {"forward": 0.88, "recline": 0.6, "side": 0.64}}}
+```
+
+| 欄位 | 範圍 | 韌體預設 | 對應 |
+|---|---|---|---|
+| `sitting_limit_min` | 20～60 | 30 | 久坐上限（分鐘） |
+| `alert_delay_sec` | 5～30 | 10 | 壞坐姿第 1 次提醒；第 2、3 次固定在其後 **+15 秒、+35 秒**（預設 10／25／45 秒） |
+| `radius_scale.forward` | 預設的 0.7～1.3 倍 | 1.1 | 前傾方向的判定尺度（越小越嚴格） |
+| `radius_scale.recline` | 預設的 0.7～1.3 倍 | 0.75 | 後仰方向 |
+| `radius_scale.side` | 預設的 0.7～1.3 倍 | 0.8 | 左右側傾 |
+
+- 沒有 `profile`、或少了某一項 → 該項用韌體預設值（舊版後端訊息照常運作）。
+- 中立點或 profile **任一項**不是數字或超出範圍 → 整則 `config_rejected`（`reason: "out_of_range"`、`field` 例如 `"profile.sitting_limit_min"`），**中立點也不套用**，維持目前設定。
+- 套用成功回 `config_applied`，附 `profile`（實際套用的值）；設定**有變動**時燈條藍色閃 1.5 秒（重送相同設定不閃）。
+- 每筆 pressure 的 `sitting.limit_min` 顯示目前生效的值；把上限調高到超過目前已坐時間時，已觸發的久坐提醒會解除。
+- 只存在 RAM；斷網開機用預設值。**連續 30 秒沒人坐也會退回預設值**（與個人中立點一起），並送 `neutral_reset`（附 `profile`）。
+
+```json
+{"event": "config_applied", "cmd": "set_neutral", "neutral_x": 0.5120, "neutral_y": 0.4700, "normal_radius": 0.055,
+ "profile": {"sitting_limit_min": 25, "alert_delay_sec": 8, "radius_scale": {"forward": 0.880, "recline": 0.600, "side": 0.640}}}
+{"event": "config_rejected", "cmd": "set_neutral", "reason": "out_of_range", "field": "profile.sitting_limit_min"}
+```
 
 - 校正：取樣 `duration_s` 秒（2～10）。超過 20% 的取樣沒人坐回 `no_occupancy`；重心離平均位置 > 0.035 的取樣超過 5% 回 `unstable`（不會因為單一雜訊點失敗）。開始時會先送 `calibration_started`。
 
@@ -151,19 +179,19 @@
 | `posture_reminder` | 壞坐姿**真的震動時**（最快每 30 秒） | `message`（姿勢）、`motors`、`intensity`、`vibration_ms`、`level`（1～3）、`duration_s`（壞坐姿已持續秒數） |
 | `sedentary_reminder` | 久坐震動時（之後每 5 分鐘） | `sitting_min`、`limit_min`、`motors`、`intensity` |
 | `left_seat` | 離座滿 30 秒（久坐計時歸零） | `sitting_min`、`sitting_s`（這次坐了多久） |
-| `hardware_report` | 每次連上 MQTT | `fw`、`ads`、`sensor_detected`、`sensor_state`、`motor_layout`、`sitting_limit_min`、`sample_hz` |
+| `hardware_report` | 每次連上 MQTT | `fw`、`ads`、`sensor_detected`、`sensor_state`、`motor_layout`、`sitting_limit_min`、`default_sitting_limit_min`、`profile_supported`、`sample_hz` |
 | `sensor_state_changed` | 感測器狀態改變 | `sensor_detected`、`sensor_state` |
 | `mqtt_connected` | 連上 MQTT | — |
-| `config_applied` / `config_rejected` / `neutral_reset` | 中立點 | 見第五節 |
+| `config_applied` / `config_rejected` / `neutral_reset` | 中立點／個人化提醒設定 | 見第五節 |
 | `calibration_started` / `calibrated` / `calibration_failed` | 校正 | 見第五節 |
 | `safety_timeout` | 馬達異常開太久被強制停機 | — |
 
 範例：
 
 ```json
-{"device_id": "chair_A1B2C3", "ts": 1794556800, "event": "posture_reminder",
+{"device_id": "chair_001", "ts": 1794556800, "event": "posture_reminder",
  "message": "forward_lean", "motors": [1, 4], "intensity": 100, "vibration_ms": 700, "level": 2, "duration_s": 25}
-{"device_id": "chair_A1B2C3", "ts": 1794558600, "event": "sedentary_reminder",
+{"device_id": "chair_001", "ts": 1794558600, "event": "sedentary_reminder",
  "sitting_min": 30, "limit_min": 30, "motors": [1, 2, 3, 4], "intensity": 100, "vibration_ms": 1500}
 ```
 

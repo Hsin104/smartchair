@@ -14,10 +14,14 @@
 #include <ArduinoJson.h>
 #include <ArduinoOTA.h>
 #include <esp_mac.h>
+#include <esp_system.h>
 #include <time.h>
 #include "secrets.h"
 
-const char* FW_VERSION = "2.0.0";
+const char* FW_VERSION = "2.1.0";
+
+// 椅子編號：device_id = chair_001、OTA 主機名 = chair-001。每張椅子燒錄前改成不同的數字
+const int CHAIR_NUMBER = 1;
 
 // 1 = pressure 封包附帶 raw，並在序列埠印出（重新量測 adcMin / adcMax 時使用）
 #define DEBUG_RAW 0
@@ -39,6 +43,17 @@ const uint32_t BAD_POSTURE_SECOND_ALERT_MS = 25000UL;
 const uint32_t BAD_POSTURE_THIRD_ALERT_MS = 45000UL;
 const uint32_t BAD_POSTURE_REPEAT_MS = 30000UL;
 
+// ───────────────────────── 個人化提醒設定（Physio Agent 經後端，放在 config 訊息的 profile 欄位）─────────────────────────
+// Agent 只能在下列範圍內調整「怎麼提醒」，超出範圍整則 config 拒絕；「什麼時候震動」仍由椅子本地決定。
+// 只存在 RAM：連續 LEAVE_RESET_MS 沒人坐、或收到 reset_neutral 時退回上面的預設值；斷網時照樣用預設值運作。
+const int PROFILE_SITTING_LIMIT_MIN_LO = 20;    // sitting_limit_min：久坐上限可調範圍（分鐘）
+const int PROFILE_SITTING_LIMIT_MIN_HI = 60;
+const int PROFILE_ALERT_DELAY_S_LO = 5;         // alert_delay_sec：壞坐姿持續幾秒開始提醒；第 2、3 級固定在其後 15、35 秒
+const int PROFILE_ALERT_DELAY_S_HI = 30;
+const float PROFILE_SCALE_RATIO_LO = 0.7f;      // radius_scale.*：可設為各方向預設倍率的 0.7～1.3 倍
+const float PROFILE_SCALE_RATIO_HI = 1.3f;
+const uint32_t PROFILE_FLASH_MS = 1500;         // 設定有變更時燈條藍色閃 1.5 秒（亮暗各 0.25 秒）
+
 // ───────────────────────── 取樣 / 判斷設定 ─────────────────────────
 const uint32_t SAMPLE_INTERVAL_MS = 40;       // 25 Hz 取樣
 const int SMOOTH_N = 5;                       // 每顆感測器取最近 5 筆平均（約 0.2 秒）
@@ -57,7 +72,7 @@ const uint32_t MOTOR_STATE_HEARTBEAT_MS = 30000;
 // ───────────────────────── 網路 ─────────────────────────
 const uint32_t WIFI_RETRY_MS = 20000;
 const uint32_t MQTT_RETRY_MS = 5000;
-const uint16_t MQTT_BUFFER_SIZE = 1024;
+const uint16_t MQTT_BUFFER_SIZE = 1280;     // config 訊息多了 profile 欄位，保留餘裕
 const uint16_t MQTT_KEEPALIVE_S = 15;
 
 // ───────────────────────── 腳位 ─────────────────────────
@@ -94,8 +109,8 @@ const uint32_t SENSOR_DETECT_WINDOW_MS = 15000;
 //   左右：偏左時左扶手整條變亮、右扶手變暗
 //   前後：燈條中段 = 扶手前端，兩端 = 扶手後端；前傾時中段變亮，後傾時兩端變亮
 //   兩者疊加，例如左前傾：左扶手中段 80%、右扶手中段與左扶手兩端約 50%、右扶手兩端 20%
-const int LED_MIN_PCT = 20;
-const int LED_BASE_PCT = 50;
+const int LED_MIN_PCT = 10;
+const int LED_BASE_PCT = 45;
 const int LED_MAX_PCT = 80;
 const float LED_LEAN_FULL_RADII = 1.0f;   // 重心偏移達綠環半徑（剛好判定為傾斜）時亮度到極限；嫌太敏感可調大
 const float LED_DEADZONE_RADII = 0.5f;    // 不反應區：偏移在綠環半徑的一半以內，兩邊維持 50%（坐正時燈條穩定一致）；0 = 關閉
@@ -132,7 +147,7 @@ const float DEFAULT_NORMAL_RADIUS = 0.055f;  // 綠環（正常範圍）半徑�
 // 前後方向：往後靠時重量會壓到椅背，坐墊重心幾乎不動，所以前後重心把椅背 S9~S11 也算進去
 const float BACKREST_Y_WEIGHT = 1.5f;      // 椅背壓力在前後重心的權重；0 = 只看坐墊（舊做法）
 // 各方向的判定範圍 = 綠環半徑 × 倍率；倍率越小越容易判定（越鬆），越大越嚴格
-const float BACKWARD_RADIUS_SCALE = 0.65f; // 後仰
+const float BACKWARD_RADIUS_SCALE = 0.75f; // 後仰
 const float LATERAL_RADIUS_SCALE = 0.8f;   // 左右傾
 const float FORWARD_RADIUS_SCALE = 1.1f;   // 前傾
 const float CALIB_STABLE_RADIUS = 0.035f;  // 校正時重心需在平均位置 0.035 內
@@ -172,9 +187,9 @@ enum InKind : uint8_t { IN_VIB_CMD, IN_CONFIG, IN_CALIB };
 struct InMsg { uint8_t kind; char* payload; };
 
 // ═════════════════════════ 全域狀態 ═════════════════════════
-char deviceId[20];       // chair_A1B2C3
+char deviceId[20];       // chair_001
 char mqttClientId[24];   // esp32-A1B2C3
-char otaHostname[24];    // chair-a1b2c3
+char otaHostname[24];    // chair-001
 char topicPressure[64], topicVibState[64], topicVibStatus[64], topicVibAck[64], topicVibCmd[64];
 char topicConfig[64], topicCalibCmd[64], topicOnline[64];
 char willPayload[96];
@@ -212,6 +227,15 @@ float poseNeutralX = 0.5f, poseNeutralY = 0.4425f, poseNormalRadius = DEFAULT_NO
 bool hasFleetNeutral = false;
 float fleetNeutralX = 0, fleetNeutralY = 0, fleetNormalRadius = DEFAULT_NORMAL_RADIUS;
 bool neutralIsUser = false;
+
+// 目前生效的提醒設定（預設值 = 上方常數；config 訊息的 profile 欄位只改這幾個值）
+struct ReminderProfile {
+  uint32_t sittingLimitMin;
+  float forwardScale, backwardScale, lateralScale;
+  uint32_t firstAlertMs, secondAlertMs, thirdAlertMs;
+};
+ReminderProfile profile;
+uint32_t ledProfileFlashUntilMs = 0;
 
 PostureSummary poseNow;
 PoseLabel candidatePose = POSE_EMPTY, stablePose = POSE_EMPTY;
@@ -556,8 +580,8 @@ void computeGeometricNeutral() {
 PoseLabel decidePoseLabel(float ox, float oy, float total) {
   if (total < OCCUPANCY_MIN_TOTAL) return POSE_EMPTY;
   // 左右、往後方向放大，等於綠環在這些方向變小（比較容易判定）
-  float oxEff = ox / LATERAL_RADIUS_SCALE;
-  float oyEff = (oy < 0.0f) ? oy / BACKWARD_RADIUS_SCALE : oy / FORWARD_RADIUS_SCALE;
+  float oxEff = ox / profile.lateralScale;
+  float oyEff = (oy < 0.0f) ? oy / profile.backwardScale : oy / profile.forwardScale;
   if (sqrtf(oxEff * oxEff + oyEff * oyEff) < poseNormalRadius) return POSE_NORMAL;
   if (fabsf(oxEff) >= fabsf(oyEff)) return (ox < 0.0f) ? POSE_LEFT : POSE_RIGHT;
   return (oy > 0.0f) ? POSE_FORWARD : POSE_BACKWARD;
@@ -657,14 +681,14 @@ void evaluatePoseReminder(uint32_t now) {
   }
 
   uint32_t badMs = now - badPoseStartMs;
-  if (badMs < BAD_POSTURE_FIRST_ALERT_MS) return;
+  if (badMs < profile.firstAlertMs) return;
   if (hasRemindedThisBout && now - lastReminderAtMs < BAD_POSTURE_REPEAT_MS) return;
   if (postureHoldActive) {
     if (!timeReached(now, postureHoldUntilMs)) return;  // 剛震過久坐提醒，壞坐姿延後
     postureHoldActive = false;
   }
 
-  int level = (badMs >= BAD_POSTURE_THIRD_ALERT_MS) ? 3 : (badMs >= BAD_POSTURE_SECOND_ALERT_MS) ? 2 : 1;
+  int level = (badMs >= profile.thirdAlertMs) ? 3 : (badMs >= profile.secondAlertMs) ? 2 : 1;
   triggerPostureReminder(stablePose, level, now, badMs);
 }
 
@@ -681,13 +705,13 @@ void triggerSedentaryReminder(uint32_t now, uint32_t satMs) {
   postureHoldUntilMs = now + BAD_POSTURE_REPEAT_MS;
 
   String extra = ",\"sitting_min\":" + String(satMs / 60000UL);
-  extra += ",\"limit_min\":" + String(SITTING_LIMIT_MIN);
+  extra += ",\"limit_min\":" + String(profile.sittingLimitMin);
   extra += ",\"motors\":[1,2,3,4],\"intensity\":" + String(SEDENTARY_INTENSITY);
   extra += ",\"vibration_ms\":" + String(SEDENTARY_DURATION_MS);
   sendStatusEvent("sedentary_reminder", extra);
 }
 
-void revertNeutralAfterLeave();
+void revertAfterLeave();
 
 // 坐下開始計時；挪動、換姿勢、短暫起身（< 30 秒）都不中斷；連續 30 秒沒人才歸零
 void updateSitting(uint32_t now) {
@@ -701,7 +725,7 @@ void updateSitting(uint32_t now) {
     }
     uint32_t sat = now - sitStartMs;
     if (!sedentaryAlert) {
-      if (sat >= SITTING_LIMIT_MS) triggerSedentaryReminder(now, sat);
+      if (sat >= profile.sittingLimitMin * 60000UL) triggerSedentaryReminder(now, sat);
     } else if (now - lastSedentaryMs >= SEDENTARY_REPEAT_MS) {
       triggerSedentaryReminder(now, sat);
     }
@@ -720,7 +744,7 @@ void updateSitting(uint32_t now) {
     emptyPending = false;
     sedentaryAlert = false;
     sendStatusEvent("left_seat", ",\"sitting_min\":" + String(satMs / 60000UL) + ",\"sitting_s\":" + String(satMs / 1000UL));
-    revertNeutralAfterLeave();
+    revertAfterLeave();  // 下一位使用者不沿用前一位的個人中立點與個人化提醒
   }
 }
 
@@ -733,18 +757,121 @@ void applyNeutral(float x, float y, float r) {
   poseNormalRadius = r;
 }
 
-void revertNeutralAfterLeave() {
-  if (!neutralIsUser) return;
-  if (hasFleetNeutral) applyNeutral(fleetNeutralX, fleetNeutralY, fleetNormalRadius);
-  else applyNeutral(geometricNeutralX, geometricNeutralY, DEFAULT_NORMAL_RADIUS);
-  neutralIsUser = false;
+// ═════════════════════════ 個人化提醒設定（Agent → 後端 → config 的 profile 欄位）═════════════════════════
+ReminderProfile defaultProfile() {
+  ReminderProfile p;
+  p.sittingLimitMin = SITTING_LIMIT_MIN;
+  p.forwardScale = FORWARD_RADIUS_SCALE;
+  p.backwardScale = BACKWARD_RADIUS_SCALE;
+  p.lateralScale = LATERAL_RADIUS_SCALE;
+  p.firstAlertMs = BAD_POSTURE_FIRST_ALERT_MS;
+  p.secondAlertMs = BAD_POSTURE_SECOND_ALERT_MS;
+  p.thirdAlertMs = BAD_POSTURE_THIRD_ALERT_MS;
+  return p;
+}
+
+void setDefaultProfile() { profile = defaultProfile(); }
+
+bool sameProfile(const ReminderProfile& a, const ReminderProfile& b) {
+  return a.sittingLimitMin == b.sittingLimitMin && a.firstAlertMs == b.firstAlertMs &&
+         fabsf(a.forwardScale - b.forwardScale) < 1e-4f && fabsf(a.backwardScale - b.backwardScale) < 1e-4f &&
+         fabsf(a.lateralScale - b.lateralScale) < 1e-4f;
+}
+
+// ,"profile":{...}：欄位名稱與後端送來的相同，回報「實際套用」的值
+String profileJson(const ReminderProfile& p) {
+  String s = ",\"profile\":{\"sitting_limit_min\":" + String(p.sittingLimitMin);
+  s += ",\"alert_delay_sec\":";
+  s += (p.firstAlertMs % 1000 == 0) ? String(p.firstAlertMs / 1000) : String(p.firstAlertMs / 1000.0f, 1);
+  s += ",\"radius_scale\":{\"forward\":" + String(p.forwardScale, 3);
+  s += ",\"recline\":" + String(p.backwardScale, 3);
+  s += ",\"side\":" + String(p.lateralScale, 3) + "}}";
+  return s;
+}
+
+// 讀一個選填數值：沒給 → 保留 out 原值並回 true；不是數字或超出範圍 → false
+bool readProfileNumber(JsonVariantConst v, float lo, float hi, float& out) {
+  if (v.isNull()) return true;
+  if (!v.is<float>()) return false;
+  float f = v.as<float>();
+  const float eps = 1e-4f;  // 後端以 0.7 / 1.3 倍算出的邊界值，避免浮點誤差被誤判超出範圍
+  if (isnan(f) || f < lo - eps || f > hi + eps) return false;
+  out = f;
+  return true;
+}
+
+// 解析 profile 欄位：沒有 profile 或少了某一項 → 用韌體預設值（舊版後端照常運作）。
+// 不合格時回 false，badField 為欄位名稱。
+bool parseProfile(JsonVariantConst pv, ReminderProfile& out, const char*& badField) {
+  out = defaultProfile();
+  if (pv.isNull()) return true;
+  if (!pv.is<JsonObjectConst>()) { badField = "profile"; return false; }
+
+  float limitMin = SITTING_LIMIT_MIN, delayS = BAD_POSTURE_FIRST_ALERT_MS / 1000.0f;
+  float fwd = FORWARD_RADIUS_SCALE, bwd = BACKWARD_RADIUS_SCALE, lat = LATERAL_RADIUS_SCALE;
+  if (!readProfileNumber(pv["sitting_limit_min"], PROFILE_SITTING_LIMIT_MIN_LO, PROFILE_SITTING_LIMIT_MIN_HI, limitMin)) {
+    badField = "profile.sitting_limit_min";
+    return false;
+  }
+  if (!readProfileNumber(pv["alert_delay_sec"], PROFILE_ALERT_DELAY_S_LO, PROFILE_ALERT_DELAY_S_HI, delayS)) {
+    badField = "profile.alert_delay_sec";
+    return false;
+  }
+  JsonVariantConst rs = pv["radius_scale"];
+  if (!rs.isNull()) {
+    if (!rs.is<JsonObjectConst>()) { badField = "profile.radius_scale"; return false; }
+    struct { const char* key; const char* name; float def; float* out; } scales[] = {
+      {"forward", "profile.radius_scale.forward", FORWARD_RADIUS_SCALE, &fwd},
+      {"recline", "profile.radius_scale.recline", BACKWARD_RADIUS_SCALE, &bwd},
+      {"side", "profile.radius_scale.side", LATERAL_RADIUS_SCALE, &lat},
+    };
+    for (auto& sc : scales) {
+      if (!readProfileNumber(rs[sc.key], sc.def * PROFILE_SCALE_RATIO_LO, sc.def * PROFILE_SCALE_RATIO_HI, *sc.out)) {
+        badField = sc.name;
+        return false;
+      }
+    }
+  }
+
+  out.sittingLimitMin = (uint32_t)lroundf(limitMin);
+  out.forwardScale = fwd;
+  out.backwardScale = bwd;
+  out.lateralScale = lat;
+  out.firstAlertMs = (uint32_t)lroundf(delayS * 1000.0f);
+  out.secondAlertMs = out.firstAlertMs + (BAD_POSTURE_SECOND_ALERT_MS - BAD_POSTURE_FIRST_ALERT_MS);  // 第 2 級：其後 15 秒
+  out.thirdAlertMs = out.firstAlertMs + (BAD_POSTURE_THIRD_ALERT_MS - BAD_POSTURE_FIRST_ALERT_MS);    // 第 3 級：其後 35 秒
+  return true;
+}
+
+void applyProfile(const ReminderProfile& p) {
+  bool changed = !sameProfile(p, profile);
+  profile = p;
+  uint32_t now = millis();
+  // 久坐上限調高、而目前坐的時間還沒到新上限：取消已觸發的久坐提醒（燈條回到漸變色）
+  if (sitting && sedentaryAlert && now - sitStartMs < profile.sittingLimitMin * 60000UL) sedentaryAlert = false;
+  // 只有設定真的變了才閃藍燈：入座時重送相同設定、離座後的 reset_neutral 都不會閃
+  if (changed) ledProfileFlashUntilMs = now + PROFILE_FLASH_MS;
+}
+
+// 離座 30 秒：個人中立點與個人化提醒都退回預設（斷網時也成立）。有任何一項被退回才送 neutral_reset。
+void revertAfterLeave() {
+  bool profileReverted = !sameProfile(profile, defaultProfile());
+  if (!neutralIsUser && !profileReverted) return;
+  setDefaultProfile();
+  if (neutralIsUser) {
+    if (hasFleetNeutral) applyNeutral(fleetNeutralX, fleetNeutralY, fleetNormalRadius);
+    else applyNeutral(geometricNeutralX, geometricNeutralY, DEFAULT_NORMAL_RADIUS);
+    neutralIsUser = false;
+  }
   String extra = jsonStr("reason", "left_seat");
   extra += ",\"neutral_x\":" + String(poseNeutralX, 4) + ",\"neutral_y\":" + String(poseNeutralY, 4);
   extra += ",\"normal_radius\":" + String(poseNormalRadius, 3);
+  extra += profileJson(profile);
   sendStatusEvent("neutral_reset", extra);
 }
 
-// chair/{id}/config：set_neutral / reset_neutral。只存在 RAM，不寫入快閃記憶體。
+// chair/{id}/config：set_neutral / reset_neutral，可附 profile（個人化提醒設定）。只存在 RAM，不寫入快閃記憶體。
+// 中立點或 profile 任一項不合格 → 整則 config_rejected，維持目前設定。
 void handleConfig(const char* text) {
   if (!text[0]) return;  // 後端清除 retained 訊息時會收到空 payload
   JsonDocument doc;
@@ -766,6 +893,12 @@ void handleConfig(const char* text) {
     sendStatusEvent("config_rejected", jsonStr("cmd", cmd) + jsonStr("reason", "out_of_range"));
     return;
   }
+  ReminderProfile newProfile;
+  const char* badField = nullptr;
+  if (!parseProfile(doc["profile"], newProfile, badField)) {
+    sendStatusEvent("config_rejected", jsonStr("cmd", cmd) + jsonStr("reason", "out_of_range") + jsonStr("field", badField));
+    return;
+  }
 
   applyNeutral(x, y, r);
   if (isReset) {
@@ -775,9 +908,11 @@ void handleConfig(const char* text) {
     fleetNormalRadius = r;
   }
   neutralIsUser = isSet;
+  applyProfile(newProfile);
 
   String extra = jsonStr("cmd", cmd);
   extra += ",\"neutral_x\":" + String(x, 4) + ",\"neutral_y\":" + String(y, 4) + ",\"normal_radius\":" + String(r, 3);
+  extra += profileJson(profile);
   sendStatusEvent("config_applied", extra);
 }
 
@@ -915,7 +1050,7 @@ String buildPressurePayload(bool isChange, bool withPower, uint32_t now) {
   s += ",\"sitting\":{\"active\":";
   s += sitting ? "true" : "false";
   s += ",\"seconds\":" + String(sittingSeconds(now));
-  s += ",\"limit_min\":" + String(SITTING_LIMIT_MIN);
+  s += ",\"limit_min\":" + String(profile.sittingLimitMin);
   s += ",\"alert\":";
   s += sedentaryAlert ? "true" : "false";
   s += "}";
@@ -976,6 +1111,21 @@ void maybePublishPressure(uint32_t now) {
 }
 
 // ═════════════════════════ 硬體報告 ═════════════════════════
+// 上次重開機的原因：brownout = 電壓瞬間掉太低（常見於 Wi-Fi 發射或馬達啟動時電源撐不住）
+const char* resetReasonText() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "power_on";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_PANIC: return "panic";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT: return "watchdog";
+    case ESP_RST_SW: return "software";
+    case ESP_RST_EXT: return "reset_pin";
+    default: return "other";
+  }
+}
+
 void publishHardwareReport(uint32_t now) {
   String s = msgHead();
   s += ",\"event\":\"hardware_report\"";
@@ -990,7 +1140,10 @@ void publishHardwareReport(uint32_t now) {
   s += sensorArraysJson(now);
   s += ",\"motor_detection_supported\":false,\"motor_detected\":[\"unknown\",\"unknown\",\"unknown\",\"unknown\"]";
   s += ",\"motor_layout\":[\"right_armrest\",\"right_lumbar\",\"left_lumbar\",\"left_armrest\"]";
-  s += ",\"sitting_limit_min\":" + String(SITTING_LIMIT_MIN);
+  s += ",\"sitting_limit_min\":" + String(profile.sittingLimitMin);
+  s += ",\"default_sitting_limit_min\":" + String(SITTING_LIMIT_MIN);
+  s += ",\"profile_supported\":true";
+  s += jsonStr("reset_reason", resetReasonText());
   s += ",\"sample_hz\":" + String(1000UL / SAMPLE_INTERVAL_MS);
   s += "}";
   enqueueOut(OT_STATUS, s);
@@ -1037,10 +1190,10 @@ void ledSetup() {
     float f = (LEDS_PER_STRIP > 1) ? 1.0f - fabsf(2.0f * i / (LEDS_PER_STRIP - 1) - 1.0f) : 1.0f;  // 0 兩端 ~ 1 中段
     ledPos[i] = 2.0f * f - 1.0f;
   }
-  // 開機自我測試：紅 → 綠 → 藍各 0.2 秒（50% 亮度）
+  // 開機自我測試：紅 → 綠 → 藍各 0.2 秒（20% 亮度：開機瞬間電流小一點，只用電池時比較不會因電壓掉太低而重開）
   const uint8_t test[3][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}};
   for (int c = 0; c < 3; c++) {
-    for (int i = 0; i < LEDS_PER_STRIP; i++) ledFrameL[i] = ledFrameR[i] = scaleColor(test[c][0], test[c][1], test[c][2], 50);
+    for (int i = 0; i < LEDS_PER_STRIP; i++) ledFrameL[i] = ledFrameR[i] = scaleColor(test[c][0], test[c][1], test[c][2], 20);
     ledShowFrame();
     delay(200);
   }
@@ -1056,9 +1209,9 @@ void ledUpdate(uint32_t now) {
   float tl = 0, tf = 0;
   if (on && poseNow.label != POSE_EMPTY) {
     float full = poseNormalRadius * LED_LEAN_FULL_RADII;
-    tl = -(poseNow.centerX - poseNeutralX) / (full * LATERAL_RADIUS_SCALE);
+    tl = -(poseNow.centerX - poseNeutralX) / (full * profile.lateralScale);
     float oy = poseNow.centerY - poseNeutralY;
-    oy /= (oy < 0) ? BACKWARD_RADIUS_SCALE : FORWARD_RADIUS_SCALE;  // 與前後傾判定一致
+    oy /= (oy < 0) ? profile.backwardScale : profile.forwardScale;  // 與前後傾判定一致（含 Agent 調整後的敏感度）
     tf = oy / full;
     // 不反應區：偏移在 LED_DEADZONE_RADII 以內維持 50%，超過才從 0 開始漸變，到 LED_LEAN_FULL_RADII 時到極限
     float r = sqrtf(tl * tl + tf * tf);
@@ -1078,10 +1231,26 @@ void ledUpdate(uint32_t now) {
       bool blinking = !timeReached(now, ledBlinkUntilMs);
       if (!blinking || (now / LED_ALERT_BLINK_MS) % 2 == 0) r = 255;
     } else {
-      float t = clampFloat((float)(now - sitStartMs) / (float)SITTING_LIMIT_MS, 0.0f, 1.0f);
+      float t = clampFloat((float)(now - sitStartMs) / (float)(profile.sittingLimitMin * 60000UL), 0.0f, 1.0f);
       r = (uint8_t)(255 * t);
       g = 255 - r;
     }
+  }
+
+  // 剛套用 Agent 的提醒設定：不論有沒有人坐，兩條燈條整條藍色閃 1.5 秒，讓使用者知道椅子已更新
+  if (!otaInProgress && !timeReached(now, ledProfileFlashUntilMs)) {
+    bool lit = ((ledProfileFlashUntilMs - now) / 250) % 2 == 1;
+    uint32_t c = lit ? scaleColor(0, 0, 255, LED_MAX_PCT) : 0;
+    bool changed = !ledFrameValid;
+    for (int i = 0; i < LEDS_PER_STRIP; i++) {
+      if (ledFrameL[i] != c || ledFrameR[i] != c) changed = true;
+      ledFrameL[i] = ledFrameR[i] = c;
+    }
+    if (changed) {
+      ledShowFrame();
+      ledFrameValid = true;
+    }
+    return;
   }
 
   bool dirty = !ledFrameValid;
@@ -1135,8 +1304,7 @@ void mqttTryConnect() {
   Serial.println("MQTT 已連線");
   mqttClient.subscribe(topicVibCmd, 0);
   mqttClient.subscribe(topicConfig, 1);    // retained：訂閱後會立刻收到目前的中立點
-  mqttClient.subscribe(topicCalibCmd, 0);
-  String online = "{\"device_id\":\"";
+  mqttClient.subscribe(topicCalibCmd, 0);  String online = "{\"device_id\":\"";
   online += deviceId;
   online += "\",\"online\":true,\"fw\":\"";
   online += FW_VERSION;
@@ -1162,7 +1330,9 @@ void drainOutQueues() {
 }
 
 void netTask(void*) {
+  vTaskDelay(pdMS_TO_TICKS(1000));  // 開機先讓電源穩定，再開 Wi-Fi（Wi-Fi 啟動時電流尖峰最大）
   WiFi.mode(WIFI_STA);
+  WiFi.setTxPower(WIFI_POWER_11dBm);  // 降低發射功率以減少電流尖峰（電池供電較穩）；熱點在附近時距離足夠
   WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.printf("連線 Wi-Fi: %s（背景進行，不影響感測與震動）\n", WIFI_SSID);
@@ -1217,8 +1387,7 @@ void processIncoming() {
   while (xQueueReceive(inQ, &m, 0) == pdTRUE) {
     if (m.kind == IN_VIB_CMD) handleMotorCommand(m.payload);
     else if (m.kind == IN_CONFIG) handleConfig(m.payload);
-    else if (m.kind == IN_CALIB) handleCalibrationCmd(m.payload);
-    free(m.payload);
+    else if (m.kind == IN_CALIB) handleCalibrationCmd(m.payload);    free(m.payload);
   }
 }
 
@@ -1237,9 +1406,9 @@ void checkMotorSafety(uint32_t now) {
 void setupIdentity() {
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
-  snprintf(deviceId, sizeof(deviceId), "chair_%02X%02X%02X", mac[3], mac[4], mac[5]);
+  snprintf(deviceId, sizeof(deviceId), "chair_%03d", CHAIR_NUMBER);
   snprintf(mqttClientId, sizeof(mqttClientId), "esp32-%02X%02X%02X", mac[3], mac[4], mac[5]);
-  snprintf(otaHostname, sizeof(otaHostname), "chair-%02x%02x%02x", mac[3], mac[4], mac[5]);
+  snprintf(otaHostname, sizeof(otaHostname), "chair-%03d", CHAIR_NUMBER);
   snprintf(topicPressure, sizeof(topicPressure), "chair/%s/pressure", deviceId);
   snprintf(topicVibState, sizeof(topicVibState), "chair/%s/vibration/state", deviceId);
   snprintf(topicVibStatus, sizeof(topicVibStatus), "chair/%s/vibration/status", deviceId);
@@ -1247,8 +1416,7 @@ void setupIdentity() {
   snprintf(topicVibCmd, sizeof(topicVibCmd), "chair/%s/vibration/cmd", deviceId);
   snprintf(topicConfig, sizeof(topicConfig), "chair/%s/config", deviceId);
   snprintf(topicCalibCmd, sizeof(topicCalibCmd), "chair/%s/calibration/cmd", deviceId);
-  snprintf(topicOnline, sizeof(topicOnline), "chair/%s/online", deviceId);
-  snprintf(willPayload, sizeof(willPayload), "{\"device_id\":\"%s\",\"online\":false}", deviceId);
+  snprintf(topicOnline, sizeof(topicOnline), "chair/%s/online", deviceId);  snprintf(willPayload, sizeof(willPayload), "{\"device_id\":\"%s\",\"online\":false}", deviceId);
 }
 
 bool beginAds(Adafruit_ADS1115& ads, uint8_t addr, int tries) {
@@ -1267,9 +1435,11 @@ void setup() {
   Serial.begin(115200);
   delay(800);
   setupIdentity();
+  setDefaultProfile();
   Serial.println("\n--- 智慧感測椅系統開機 ---");
   Serial.printf("device_id: %s   (請貼在椅子上)\n", deviceId);
   Serial.printf("firmware : %s\n", FW_VERSION);
+  Serial.printf("上次重開機原因: %s\n", resetReasonText());
 
   pinMode(DETECT_LED_PIN, OUTPUT);
   digitalWrite(DETECT_LED_PIN, LOW);
