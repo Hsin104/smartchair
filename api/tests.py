@@ -243,6 +243,25 @@ class PresentSourcesTests(SimpleTestCase):
         refusal = '根據目前知識庫，我無法回答此問題，建議諮詢醫師。'
         self.assertEqual(pa._present_sources(refusal), refusal)
 
+    def test_action_lists_specific_article_titles(self):
+        """動作對到 參考資料.txt 中的那一條，列具體頁面標題，不只列機構名稱。"""
+        out = pa._present_sources('✅ 伸展建議參考\n'
+                                  '1. 頸部旋轉：慢慢把頭轉向一側（出處：neck_shoulder.txt）\n'
+                                  '2. 胸口伸展：雙手在背後交握（出處：neck_shoulder.txt）')
+        last = out.rstrip().split('\n')[-1]
+        self.assertEqual(last, pa.REFERENCES_PREFIX + 'NHS〈Sitting exercises〉〈Flexibility exercises〉〈Neck pain〉')
+
+    def test_unmatched_action_falls_back_to_institutions(self):
+        out = pa._present_sources('✅ 伸展建議參考\n1. 完全無關的名稱（出處：neck_shoulder.txt）')
+        self.assertIn('NHS', out.rstrip().split('\n')[-1])
+        self.assertNotIn('〈', out.rstrip().split('\n')[-1])
+
+    def test_clean_source_strips_verification_notes(self):
+        self.assertEqual(pa._clean_source(' CCOHS〈Stretching at the Workstation〉「stretches for the neck」段（A）'),
+                         'CCOHS〈Stretching at the Workstation〉')
+        self.assertEqual(pa._clean_source(' Chen et al. 2018, Physical Therapy 98(1):40–62 摘要 Conclusions（A，11/14 核對）'),
+                         'Chen et al. 2018, Physical Therapy 98(1):40–62')
+
     def test_unknown_file_has_no_reference_line(self):
         out = pa._present_sources('✅ 立即改善\n1. 伸展（出處：not_exist.txt）')
         self.assertNotIn(pa.REFERENCES_PREFIX, out)

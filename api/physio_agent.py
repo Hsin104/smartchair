@@ -90,7 +90,7 @@ Step 4 根據 Step 1～3 的結果，寫出個人化建議
 ⚠️ 問題分析
 （引用知識庫說明，可標註「根據 forward.txt 文獻」）
 
-✅ 立即改善（最多 3 個動作；動作名稱用查詢結果的原文用字，每個動作結尾標出處）
+✅ 伸展建議參考（最多 3 個動作；動作名稱用查詢結果的原文用字，每個動作結尾標出處）
 1. 動作名稱：做法（出處：檔名.txt）
 2.
 3.
@@ -581,6 +581,73 @@ def _kb_institutions(filename: str) -> list:
     return _source_cache[filename]
 
 
+# 動作的具體出處：knowledge_base/參考資料.txt（不建入索引）逐條列「內容 → 來源（核對註記）」。
+# 顯示時把每個動作對到該知識檔中內容最相近的一條，列出它的文章或頁面標題（例如 NHS〈Neck pain〉），
+# 對不到的檔案才退回列機構名稱。全由程式比對，不經過 LLM。
+_REF_LIST = _KB_DIR / '參考資料.txt'
+_REF_SECTION_RE = re.compile(r'^\d+\.\s+([A-Za-z0-9_\-]+\.txt)')
+_REF_MIN_COVERAGE = 0.5
+_ref_cache: dict | None = None
+
+
+def _clean_source(src: str) -> str:
+    """去掉來源字串的核對註記與段落位置，只留文章或頁面標題。"""
+    src = src.rpartition('→')[2]                              # 同一行以「；」接了另一組「內容 → 來源」
+    src = re.sub(r'（[ABC](?:[，：,][^（）]*)?）', '', src)    # 核對等級註記
+    src = re.sub(r'（[^（）]*）\s*$', '', src.strip())
+    src = re.sub(r'^\d+(?:\.\d+)?%\s*見\s*', '', src)
+    src = re.split(r'\s*(?:Interpretation|Methods|Section|柔軟度建議段|建議段|WHO 2020 指引|建議$)', src)[0]
+    if '〉' in src:
+        src = src[:src.rindex('〉') + 1]
+    elif '》' in src:
+        src = src[:src.rindex('》') + 1]
+    else:
+        src = re.split(r'\s*(?:摘要|（PMC|（PubMed|Figure|Results|Table|Conclusions|Discussion|前言|「)', src)[0]
+    return src.strip(' ，,；;')
+
+
+def _ref_entries() -> dict:
+    """{檔名: [(內容, [來源標題, ...]), ...]}；讀不到檔案時回傳空 dict。"""
+    global _ref_cache
+    if _ref_cache is None:
+        entries, current = {}, None
+        try:
+            with open(_REF_LIST, encoding='utf-8') as f:
+                for line in f:
+                    line = line.strip()
+                    m = _REF_SECTION_RE.match(line)
+                    if m:
+                        current = m.group(1)
+                        entries.setdefault(current, [])
+                    elif current and line.startswith('- ') and '→' in line:
+                        content, _, sources = line[2:].partition('→')
+                        titles = [_clean_source(s) for s in sources.split('；')]
+                        titles = [t for t in titles if t and not t.startswith(('引用自', '其餘同'))]
+                        if titles:
+                            entries[current].append((content, titles))
+                    elif re.match(r'^[一二三四五六七八九十]+、', line):
+                        current = None          # 新的大類（含「刪除的內容」）不屬於上一個檔案
+        except OSError:
+            pass
+        _ref_cache = entries
+    return _ref_cache
+
+
+def _action_titles(filename: str, action: str) -> list:
+    """動作名稱對到知識檔中最相近的一條內容，回傳其來源標題；對不到回傳空清單。"""
+    name = _NOISE_RE.sub('', action)
+    grams = [name[i:i + 2] for i in range(len(name) - 1)] or ([name] if name else [])
+    if not grams:
+        return []
+    best, best_cov = [], 0.0
+    for content, titles in _ref_entries().get(filename, []):
+        flat = _NOISE_RE.sub('', content)
+        cov = sum(g in flat for g in grams) / len(grams)
+        if cov > best_cov:
+            best, best_cov = titles, cov
+    return best if best_cov >= _REF_MIN_COVERAGE else []
+
+
 def _used_web(steps: list) -> bool:
     """這次回答的 web_search 是否真的回傳了網頁內容（被擋下、失敗、查無結果都不算）。"""
     return any(s.get('action') == 'web_search' and '【網路搜尋結果｜' in str(s.get('observation')) for s in steps)
@@ -597,11 +664,24 @@ def _present_sources(response: str, used_web: bool = False) -> str:
     for u in (u for c in _CITE_RE.findall(response) for u in _URL_RE.findall(c)):
         if u not in urls:
             urls.append(u)
-    refs = []
-    for names in [_kb_institutions(f) for f in _TXT_NAME_RE.findall(response)]:
-        for name in names:
-            if name not in refs:
-                refs.append(name)
+    refs, titled = [], set()
+
+    def add(items):
+        for item in items:
+            if item not in refs:
+                refs.append(item)
+
+    # 先列動作對到的具體文章標題，其餘被引用的知識檔再列機構名稱
+    for line in response.split('\n'):
+        if _ACTION_LINE_RE.match(line):
+            for f in _TXT_NAME_RE.findall(' '.join(_CITE_RE.findall(line))):
+                titles = _action_titles(f, _action_name(line))
+                if titles:
+                    add(titles)
+                    titled.add(f)
+    for f in _TXT_NAME_RE.findall(response):
+        if f not in titled:
+            add(_kb_institutions(f))
 
     text = _CITE_STRIP_RE.sub('', response)
     text = _TXT_PAREN_RE.sub('', text)
